@@ -154,7 +154,7 @@ class SourceCatalogue {
     if (sites.isEmpty) {
       return const CatalogueFeed.failure('这个影视源里没有可用的站点');
     }
-    final picked = site ?? sites.first;
+    final picked = site ?? _defaultSite(sites);
     // Reuse a worker that is already up: a home screen is not a 检测, and
     // re-resolving the bundle on every visit would add a download round-trip
     // to the one screen the user sees first.
@@ -187,17 +187,26 @@ class SourceCatalogue {
     // its first few titles are the banners -- that is why the original's top
     // row and carousel show 后会友期/云初令 while a category-only feed starts
     // at 热门电影. Start it now so the extra rail costs no extra round-trip.
-    final recommendation = _attempt(
-      () => session.category(
-        sourceId: source.id,
-        md5Url: md5Url,
-        site: picked,
-        tid: '',
-      ),
-    );
+    //
+    // 「配置」站点是例外：它的分类本身就把同一批配置入口（通用配置 / 弹幕
+    // 服务 / 网页入口）列出来，无类型列表只是原样再回一遍。原版只显示站点
+    // 声明的那一栏，多拼一条热门推荐会让首页出现两排一模一样的卡片。
+    final isConfigSite = isCatConfigSiteKey(picked.key);
+    final recommendation = isConfigSite
+        ? null
+        : _attempt(
+            () => session.category(
+              sourceId: source.id,
+              md5Url: md5Url,
+              site: picked,
+              tid: '',
+            ),
+          );
 
     if (classes.isEmpty) {
-      final recommended = (await recommendation).value?.items ?? const [];
+      final recommended = recommendation == null
+          ? const <MediaItem>[]
+          : (await recommendation).value?.items ?? const <MediaItem>[];
       if (recommended.isEmpty) {
         // The site answered; it just has no recommendation to give. That is
         // not a failure to reach it, so it reads as an empty catalogue with
@@ -239,8 +248,11 @@ class SourceCatalogue {
     ]);
 
     final sections = <HomeSection>[];
-    final recommended = (await recommendation).value?.items ?? const [];
-    if (recommended.isNotEmpty &&
+    final recommended = recommendation == null
+        ? const <MediaItem>[]
+        : (await recommendation).value?.items ?? const <MediaItem>[];
+    if (!isConfigSite &&
+        recommended.isNotEmpty &&
         !rails.any((category) => category.name == '热门推荐')) {
       sections.add(
         HomeSection(
@@ -284,6 +296,17 @@ class SourceCatalogue {
       );
     }
     return CatalogueFeed(sections: sections, siteName: picked.name);
+  }
+
+  /// First enabled content site when the caller names none.
+  static SiteInfo _defaultSite(List<SiteInfo> sites) {
+    final fallback = defaultHomeSiteKey(sites);
+    if (fallback != null) {
+      for (final candidate in sites) {
+        if (candidate.key == fallback) return candidate;
+      }
+    }
+    return sites.first;
   }
 
   /// Runs [body], keeping "it said nothing" apart from "it said nothing yet".

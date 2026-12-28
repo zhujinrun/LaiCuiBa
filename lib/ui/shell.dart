@@ -27,6 +27,7 @@ import '../services/store.dart';
 import '../services/track_choice.dart';
 import '../services/tv_lan_host.dart' show TvLanHost;
 import '../services/tv_mirror.dart' show TvLanBridge, TvMirrorController;
+import '../services/tv_lan_pairing.dart' show TvWebMedia;
 import '../services/widgets/widget_center.dart';
 import 'custom/custom_home.dart';
 import 'pages/common_pages.dart';
@@ -287,15 +288,19 @@ class _ShellState extends State<Shell> {
     // 「扫码控制 / 网页端」弹框通过桥读取抓帧、动作与播放能力，
     // 不直接依赖 Shell；关闭 Shell 时只在仍属于自己时释放。
     TvLanBridge.onAction = TvMirrorController.dispatchAction;
-    TvLanBridge.onPlay = _playFromLan;
     TvLanBridge.favoritesProvider = _lanFavoritesPayload;
+    TvLanBridge.webDetailProvider = _lanWebDetail;
+    TvLanBridge.webPlayProvider = _lanWebPlay;
+    TvLanBridge.webProgressHandler = _lanWebProgress;
     TvLanBridge.frameProvider = TvMirrorController.captureFrame;
     TvLanBridge.screenSizeProvider = TvMirrorController.screenSize;
   }
 
   @override
   void dispose() {
-    if (identical(TvLanBridge.onPlay, _playFromLan)) {
+    // 实例方法 tear-off 每次读取都是新闭包，identical 永远为 false，
+    // 这里要用 == 比较（同一对象的同一方法 tear-off 相等）。
+    if (TvLanBridge.webPlayProvider == _lanWebPlay) {
       unawaited(TvLanHost.instance.stop());
       TvLanBridge.clear();
     }
@@ -441,6 +446,23 @@ class _ShellState extends State<Shell> {
   bool _isSourceAction(MediaItem item) =>
       (item.action?.trim().isNotEmpty ?? false);
 
+  /// 「配置」站点（猫源 baseset）的卡片：通用配置 / 弹幕服务 / 网页入口。
+  /// 它们不是影视，源在 detail 里顺手把配置网页交给浏览器打开并回一份空壳。
+  bool _isCatConfigCard(MediaItem item) =>
+      isCatConfigSiteKey(item.siteKey ?? '');
+
+  /// 点「配置」卡片只触发源的那次 detail 调用（由它打开浏览器），不换页。
+  /// 若继续进详情，空壳会被空壳兜底当成「没标 folder 的合集」去试探分类，
+  /// 而配置站的分类原样返回同一批卡片，结果是把用户带进一个重复的二级列表。
+  Future<void> _openCatConfigCard(MediaItem item) async {
+    try {
+      final full = await _store.detailReal(item);
+      if (mounted && full == null) _toast('源没有响应这个操作');
+    } on Object {
+      if (mounted) _toast('源没有响应这个操作');
+    }
+  }
+
   void _toast(String message) {
     if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -474,6 +496,11 @@ class _ShellState extends State<Shell> {
     // 给源，壳子不枚举、不解释；进详情对它没有意义。
     if (_isSourceAction(item)) {
       unawaited(_forwardAction(item));
+      return;
+    }
+    // 「配置」站点的卡片只让源打开配置网页，不进入详情页。
+    if (_isCatConfigCard(item)) {
+      unawaited(_openCatConfigCard(item));
       return;
     }
     // 导航源的条目（id = msearch:<站外id>）自身没有播放地址：进详情只会得到
@@ -696,51 +723,209 @@ class _ShellState extends State<Shell> {
     _focusContentSoon();
   }
 
-  /// 「网页端」按收藏/历史 key 点播放时，复用与界面点击完全一致的播放路径。
-  void _playFromLan(String key, int? episodeIndex) {
-    for (final fav in _store.favorites) {
-      if (fav.key == key) {
-        _playItem(fav.toMediaItem(), episodeIndex: episodeIndex);
-        return;
-      }
-    }
-    for (final entry in _store.history) {
-      if (entry.key == key) {
-        _playItem(
-          entry.toMediaItem(),
-          episodeIndex: episodeIndex ?? entry.episodeIndex,
-        );
-        return;
-      }
-    }
-  }
-
-  /// 「网页端」浏览器展示的收藏夹、收藏与最近观看列表。
+  /// 网页端收藏列表：按原版网页端期望的 items/folders 结构输出，
+  /// 观看进度取自本地历史（用于卡片上的进度条与「看到第几集」）。
   Map<String, dynamic> _lanFavoritesPayload() => {
-        'favorites': [
-          for (final fav in _store.favorites)
-            {
-              'key': fav.key,
-              'title': fav.title,
-              'poster': fav.poster,
-              'latest': fav.latest,
-              'folderId': fav.folderId,
-            },
-        ],
         'folders': [
-          for (final folder in _store.favoriteFolders) folder.toJson(),
+          for (final folder in _store.favoriteFolders)
+            {'id': folder.id, 'name': folder.name},
         ],
-        'history': [
-          for (final entry in _store.history.take(30))
-            {
-              'key': entry.key,
-              'title': entry.title,
-              'poster': entry.poster,
-              'episode': entry.episode,
-              'episodeIndex': entry.episodeIndex,
-            },
+        'items': [
+          for (final fav in _store.favorites) _lanFavoriteItem(fav),
         ],
       };
+
+  Map<String, dynamic> _lanFavoriteItem(FavoriteEntry fav) {
+    final history = _historyForFavorite(fav);
+    return {
+      'key': fav.key,
+      'title': fav.title,
+      'poster': fav.poster,
+      'folderId': fav.folderId,
+      'latest': fav.latest,
+      'watched': _watchedLabel(history),
+      'progress': history?.progress ?? 0,
+    };
+  }
+
+  FavoriteEntry? _favoriteByKey(String key) {
+    for (final fav in _store.favorites) {
+      if (fav.key == key) return fav;
+    }
+    return null;
+  }
+
+  HistoryEntry? _historyByKey(String key) {
+    for (final entry in _store.history) {
+      if (entry.key == key) return entry;
+    }
+    return null;
+  }
+
+  HistoryEntry? _historyForFavorite(FavoriteEntry fav) {
+    HistoryEntry? fallback;
+    for (final entry in _store.history) {
+      if (entry.key == fav.key) return entry;
+      if (fallback == null &&
+          fav.vodId != null &&
+          entry.vodId == fav.vodId &&
+          (entry.siteKey ?? '') == (fav.siteKey ?? '')) {
+        fallback = entry;
+      }
+    }
+    return fallback;
+  }
+
+  String _watchedLabel(HistoryEntry? history) {
+    if (history == null || history.positionMs <= 0) return '';
+    if (history.durationMs > 0 &&
+        history.positionMs >= history.durationMs - 3000) {
+      return '已看完';
+    }
+    final episode = history.episode.isNotEmpty ? history.episode : '';
+    if (episode.isEmpty) {
+      final minutes = (history.positionMs / 60000).round();
+      return minutes > 0 ? '看到 $minutes 分钟' : '看了开头';
+    }
+    return '看到 $episode';
+  }
+
+  MediaItem? _lanWebItemForKey(String key) {
+    final fav = _favoriteByKey(key);
+    if (fav != null) return fav.toMediaItem();
+    return _historyByKey(key)?.toMediaItem();
+  }
+
+  /// 网页端详情：返回原版网页端期望的标题/简介/线路/选集与续播位置。
+  Future<Map<String, dynamic>?> _lanWebDetail(String key) async {
+    final fav = _favoriteByKey(key);
+    final history = fav != null ? _historyForFavorite(fav) : _historyByKey(key);
+    final base = fav?.toMediaItem() ?? history?.toMediaItem();
+    if (base == null) return null;
+    final full = await _store.detailReal(base);
+    if (full == null) return null;
+    // 续播位置只对得上历史记录所在的那条线路时才有效；对不上就不续播，
+    // 避免拿 A 线路的集数去续播 B 线路。
+    var resumeLine = 0;
+    var resumeIndex = 0;
+    var resumeMs = 0;
+    if (history != null) {
+      final flag = history.flag;
+      var lineIndex = 0;
+      if (flag != null && flag.isNotEmpty) {
+        lineIndex = full.playLines.indexWhere((line) => line.name == flag);
+      }
+      if (lineIndex >= 0) {
+        resumeLine = lineIndex;
+        resumeIndex = history.episodeIndex;
+        resumeMs = history.positionMs;
+      }
+    }
+    final fullImage = full.image;
+    final poster = (fullImage != null && fullImage.isNotEmpty)
+        ? fullImage
+        : (fav?.poster ?? history?.poster ?? '');
+    return {
+      'title': full.title.isEmpty
+          ? (fav?.title ?? history?.title ?? '')
+          : full.title,
+      'poster': poster,
+      'overview': full.overview ?? '',
+      'lines': [
+        for (final line in full.playLines)
+          {
+            'name': line.name,
+            'episodes': [
+              for (final ep in line.episodes)
+                ep.label.isEmpty ? '正片' : ep.label,
+            ],
+          },
+      ],
+      'resumeLine': resumeLine,
+      'resumeIndex': resumeIndex,
+      'resumeMs': resumeMs,
+    };
+  }
+
+  /// 网页端播放：按线路与集数解析上游播放地址（含源站要求的请求头），
+  /// 由局域网服务的媒体代理转发给浏览器。
+  Future<TvWebMedia?> _lanWebPlay(String key, int line, int index) async {
+    final base = _lanWebItemForKey(key);
+    if (base == null) return null;
+    final full = await _store.detailReal(base);
+    if (full == null) return null;
+    final lines = full.playLines;
+    if (line < 0 || line >= lines.length) return null;
+    final episodes = lines[line].episodes;
+    if (index < 0 || index >= episodes.length) return null;
+    final raw = episodes[index].url;
+    PlayTarget? target;
+    if (_store.resolvesPlayUrl || PlayTarget.isLiveId(raw)) {
+      target = await _store.playTargetReal(
+        full,
+        flag: lines[line].name,
+        nid: index,
+      );
+    } else if (raw.isNotEmpty) {
+      target = PlayTarget(url: raw);
+    }
+    if (target == null || target.url.isEmpty) return null;
+    return TvWebMedia(url: target.url, headers: target.headers);
+  }
+
+  /// 网页端进度回写：保留收藏 key 对应的历史行，浏览器每 5 秒上报一次。
+  Future<void> _lanWebProgress(
+    String key,
+    int line,
+    int index,
+    int positionMs,
+    int durationMs,
+  ) async {
+    final fav = _favoriteByKey(key);
+    final existing = fav != null ? _historyForFavorite(fav) : _historyByKey(key);
+    final base = fav?.toMediaItem() ?? existing?.toMediaItem();
+    if (base == null) return;
+    MediaItem? full;
+    try {
+      full = await _store.detailReal(base);
+    } on Object {
+      full = null;
+    }
+    final lines = full?.playLines ?? const <PlayLine>[];
+    final lineValid = line >= 0 && line < lines.length;
+    final lineName = lineValid ? lines[line].name : (existing?.flag ?? '');
+    final episodes = lineValid ? lines[line].episodes : const <PlayEpisode>[];
+    String episodeLabel;
+    if (index >= 0 && index < episodes.length && episodes[index].label.isNotEmpty) {
+      episodeLabel = episodes[index].label;
+    } else if (full != null && index >= 0 && index < full.episodes.length) {
+      episodeLabel = full.episodes[index];
+    } else {
+      episodeLabel = existing?.episode ?? '第${index + 1}集';
+    }
+    final entry = HistoryEntry(
+      key: key,
+      sourceId: fav?.sourceId ?? existing?.sourceId ?? key.split('|').first,
+      title: full?.title ?? fav?.title ?? existing?.title ?? '',
+      poster: (full?.image != null && full!.image!.isNotEmpty)
+          ? full.image!
+          : (fav?.poster ?? existing?.poster ?? ''),
+      episode: episodeLabel,
+      episodeIndex: index,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      siteKey: fav?.siteKey ?? existing?.siteKey,
+      vodId: fav?.vodId ?? existing?.vodId,
+      flag: lineName.isEmpty ? null : lineName,
+      sourceName: existing?.sourceName ?? full?.sourceName,
+      sourceUrl: existing?.sourceUrl,
+      sourceType: existing?.sourceType,
+      isFavorite: fav != null || (existing?.isFavorite ?? false),
+      isFollowing: existing?.isFollowing ?? false,
+    );
+    await _store.putHistory(entry);
+  }
 
   /// Plays a card that was not opened through the detail page -- the hero's
   /// 播放 button, the continue-watching rail, a history row's play button.
@@ -754,6 +939,11 @@ class _ShellState extends State<Shell> {
     // 带 action 的卡片一律交还源执行，不开播放器。
     if (_isSourceAction(item)) {
       unawaited(_forwardAction(item));
+      return;
+    }
+    // 「配置」卡片的「播放」与点击一致：只触发源打开网页，不打开播放器。
+    if (_isCatConfigCard(item)) {
+      unawaited(_openCatConfigCard(item));
       return;
     }
     // 轮播/网格/继续观看的「播放」按钮与卡片点击一样：导航源（msearch:）条目

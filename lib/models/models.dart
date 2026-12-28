@@ -108,8 +108,10 @@ class MediaItem {
 
   /// 导航/推荐源（如「导航|万事顺遂」的 `csp_DoubanCAT`）给出的条目本身没有
   /// 播放地址，源用 `msearch:<站外id>` 前缀明确告诉宿主「这是去别处搜的入口」。
-  /// 原版点这类条目直接跳搜索页按片名搜，不进没有选集的详情页。
-  bool get isSearchLink => id.startsWith('msearch:');
+  /// 猫源自带的「豆瓣」站点（`nodejs_douban`）同样只有榜单元数据，detail/play
+  /// 都回空对象。原版两类条目都直接跳搜索页按片名搜，不进没有选集的详情页。
+  bool get isSearchLink =>
+      id.startsWith('msearch:') || isDoubanCatalogSiteKey(siteKey);
 
   /// Same record, re-tagged with [siteKey]. Used when the store attributes
   /// fixture cards to the sites the config declared.
@@ -713,6 +715,37 @@ int _topLevelColon(String part) {
   return -1;
 }
 
+/// The 「配置」site in a catvod source's site list.
+///
+/// The original's panel DB ships `nodejs_baseset` as its first site. Unlike a
+/// content site it serves 「通用配置」 plus the config-panel URL as its home
+/// cards, but it is still a normal selectable platform in the switcher: keep
+/// the entry through imports and resyncs so the panel stays reachable.
+const String kCatConfigSiteKey = 'nodejs_baseset';
+
+/// Display name of the 「配置」 platform, the same in the original's panel DB,
+/// static bundle metadata and runtime panel list.
+const String kCatConfigSiteName = '配置';
+
+bool isCatConfigSiteKey(String key) =>
+    key == 'baseset' || key == kCatConfigSiteKey;
+
+/// Site key used as the initial/fallback home when the source has not named
+/// one. The original lists 「配置」 first, but starts on a content site; only
+/// an explicit user selection may make 「配置」 the home site.
+String? defaultHomeSiteKey(Iterable<SiteInfo> sites) {
+  for (final site in sites) {
+    if (site.enabled && !isCatConfigSiteKey(site.key)) return site.key;
+  }
+  return null;
+}
+
+/// 猫源内置的「豆瓣」榜单站点：自定义 `豆瓣.js` 只给片名、海报与评分，
+/// `detail`/`play` 都返回 `{}`。点这类卡片应像原版一样按片名跳搜索，
+/// 而不是进一个没有剧集的详情页。
+bool isDoubanCatalogSiteKey(String? key) =>
+    key == 'douban' || key == 'nodejs_douban';
+
 class SiteInfo {
   const SiteInfo({
     required this.key,
@@ -901,9 +934,19 @@ class SourceInfo {
   /// 空表示普通手工源；非空时首页/检测会先确保项目在运行。
   final String nodeProjectId;
 
-  /// Sites that should take part in search and category fetches.
-  List<SiteInfo> get searchableSites =>
-      sites.where((site) => site.enabled).toList(growable: false);
+  /// Sites that should take part in search, category fetches and site counts.
+  ///
+  /// Only enabled content sites: the catvod 「配置」 platform stays in [sites]
+  /// as a selectable platform but is not a content site and must not be
+  /// searched or counted as one of the sites taking part in search.
+  List<SiteInfo> get searchableSites => sites
+      .where((site) => site.enabled && !isCatConfigSiteKey(site.key))
+      .toList(growable: false);
+
+  /// Enabled sites shown in the platform switcher, including 「配置」.
+  List<SiteInfo> get platformSites => sites
+      .where((site) => site.enabled)
+      .toList(growable: false);
 
   SourceInfo copyWith({
     String? type,

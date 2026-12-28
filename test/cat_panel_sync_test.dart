@@ -18,7 +18,7 @@ void main() {
   });
 
   group('SpiderClient.siteList', () {
-    test('reads runtime sites from the panel and drops management pages',
+    test('reads runtime sites from the panel, keeping 「配置」 and dropping webpage',
         () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
@@ -28,7 +28,7 @@ void main() {
           'data': [
             {
               'key': 'nodejs_baseset',
-              'name': '配置',
+              'name': '设置',
               'type': 3,
               'api': '/spider/baseset/3',
               'enable': true,
@@ -61,13 +61,16 @@ void main() {
       final sites = await SpiderClient(server.port).siteList();
       expect(sites, isNotNull);
       expect(sites!.map((s) => s.key).toList(), [
+        'nodejs_baseset',
         'nodejs_123ypzysq',
         'nodejs_girigiri',
       ]);
-      expect(sites.first.name, '123社区');
-      expect(sites.first.type, '3');
-      expect(sites.first.api, 'nodejs_123ypzysq');
+      expect(sites.first.name, '配置');
       expect(sites.first.enabled, isTrue);
+      expect(sites[1].name, '123社区');
+      expect(sites[1].type, '3');
+      expect(sites[1].api, 'nodejs_123ypzysq');
+      expect(sites[1].enabled, isTrue);
       expect(sites.last.enabled, isFalse);
     });
 
@@ -82,7 +85,7 @@ void main() {
       expect(await SpiderClient(server.port).siteList(), isNull);
     });
 
-    test('returns an empty list when the panel really has no content sites',
+    test('keeps the 「配置」 entry even when the panel has no other sites',
         () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
@@ -100,7 +103,8 @@ void main() {
 
       final sites = await SpiderClient(server.port).siteList();
       expect(sites, isNotNull);
-      expect(sites, isEmpty);
+      expect(sites!.map((s) => s.key).toList(), ['nodejs_baseset']);
+      expect(sites.single.name, '配置');
     });
   });
 
@@ -432,6 +436,149 @@ void main() {
       expect(
         store.sources.singleWhere((s) => s.id == 'douer').sites.single.key,
         'nodejs_dmbus',
+      );
+    });
+
+    test('syncCatPanelSites preserves 「配置」 as a selectable platform',
+        () async {
+      final store = await AppStore.load();
+      const source = SourceInfo(
+        id: 'douer',
+        type: 'cat',
+        name: '豆儿猫源',
+        url: 'https://gh-proxy.org/raw.githubusercontent.com/woleigedouer/CatPawOpen/main/dist/index.js.md5',
+        sites: [
+          SiteInfo(key: 'nodejs_myquark', name: '「盘」夸克', type: '3'),
+        ],
+        homeSite: 'nodejs_myquark',
+      );
+      await store.addSource(source);
+      store.spider = _FakeRuntimeSession(
+        sites: const [
+          SiteInfo(key: 'nodejs_baseset', name: '配置', type: '3'),
+          SiteInfo(key: 'nodejs_123ypzysq', name: '123社区', type: '3'),
+        ],
+      );
+
+      expect(await store.syncCatPanelSites(source), 2);
+      final updated = store.sources.singleWhere((s) => s.id == 'douer');
+      expect(updated.sites.map((s) => s.key).toList(), [
+        'nodejs_baseset',
+        'nodejs_123ypzysq',
+      ]);
+      // 旧首页站点被同步移除后，兜底选内容站点而不是排在首位的「配置」。
+      expect(updated.homeSite, 'nodejs_123ypzysq');
+      // 「配置」是可选平台，但不是内容站点：不进入搜索与站点计数。
+      expect(updated.platformSites.map((s) => s.key).toList(), [
+        'nodejs_baseset',
+        'nodejs_123ypzysq',
+      ]);
+      expect(updated.searchableSites.map((s) => s.key).toList(), [
+        'nodejs_123ypzysq',
+      ]);
+      await store.selectSource('douer');
+      expect(store.activeSites.map((s) => s.key).toList(), [
+        'nodejs_baseset',
+        'nodejs_123ypzysq',
+      ]);
+      expect(store.homeSite?.key, 'nodejs_123ypzysq');
+      expect(store.sitesForSelection({'douer'}).map((s) => s.key).toList(), [
+        'nodejs_123ypzysq',
+      ]);
+      expect(
+        store.sitesForSearch({'douer'}, mode: 'tvbox').map((s) => s.key),
+        ['nodejs_123ypzysq'],
+      );
+      // 与原版一致：「配置」可以像其他平台一样被选中作为首页。
+      await store.selectHomeSite('nodejs_baseset');
+      expect(store.homeSite?.key, 'nodejs_baseset');
+    });
+
+    test('a source with only 「配置」 enabled has no implicit home site',
+        () async {
+      final store = await AppStore.load();
+      await store.addSource(const SourceInfo(
+        id: 'config-only',
+        type: 'cat',
+        name: '只有配置',
+        url: 'https://gh-proxy.org/raw.githubusercontent.com/woleigedouer/CatPawOpen/main/dist/index.js.md5',
+        sites: [SiteInfo(key: 'nodejs_baseset', name: kCatConfigSiteName, type: '3')],
+      ));
+      await store.selectSource('config-only');
+
+      expect(store.homeSite, isNull);
+      expect(store.activeSites.single.key, 'nodejs_baseset');
+      expect(store.sitesForSelection(null), isEmpty);
+
+      // 显式选择「配置」作为首页时才生效。
+      await store.selectHomeSite('nodejs_baseset');
+      expect(store.homeSite?.key, 'nodejs_baseset');
+    });
+
+    test('restoreMissingCatConfigSites adds 「配置」 once to legacy cat sources',
+        () async {
+      final store = await AppStore.load();
+      await store.addSource(const SourceInfo(
+        id: 'cat-legacy',
+        type: 'cat',
+        name: '旧导入猫源',
+        url: 'https://gh-proxy.org/raw.githubusercontent.com/woleigedouer/CatPawOpen/main/dist/index.js.md5',
+        sites: [SiteInfo(key: 'nodejs_dmbus', name: '动漫巴士', type: '3')],
+        homeSite: 'nodejs_dmbus',
+      ));
+      await store.addSource(const SourceInfo(
+        id: 'tvbox-plain',
+        type: 'tvbox',
+        name: '普通源',
+        url: 'https://example.invalid/config.json',
+        sites: [SiteInfo(key: 'cms_a', name: '甲')],
+      ));
+      // 非 cat 的 bundle 地址源与还没有站点清单的地址源不归这次迁移管。
+      await store.addSource(const SourceInfo(
+        id: 'js-bundle',
+        type: 'js',
+        name: '脚本 bundle 源',
+        url: 'https://gh-proxy.org/raw.githubusercontent.com/woleigedouer/CatPawOpen/main/dist/index.js.md5',
+        sites: [SiteInfo(key: 'nodejs_other', name: '别的站', type: '3')],
+      ));
+      await store.addSource(const SourceInfo(
+        id: 'cat-empty',
+        type: 'cat',
+        name: '待拉取猫源',
+        url: 'https://gh-proxy.org/raw.githubusercontent.com/woleigedouer/CatPawOpen/main/dist/index.js.md5',
+      ));
+
+      expect(await store.restoreMissingCatConfigSites(), 1);
+      final cat = store.sources.singleWhere((s) => s.id == 'cat-legacy');
+      expect(cat.sites.first.key, 'nodejs_baseset');
+      expect(cat.sites.first.name, kCatConfigSiteName);
+      expect(cat.homeSite, 'nodejs_dmbus');
+      expect(cat.searchableSites.map((s) => s.key).toList(), ['nodejs_dmbus']);
+      expect(cat.platformSites.map((s) => s.key).toList(), [
+        'nodejs_baseset',
+        'nodejs_dmbus',
+      ]);
+      expect(
+        store.sources.singleWhere((s) => s.id == 'tvbox-plain').sites.length,
+        1,
+      );
+      expect(
+        store.sources
+            .singleWhere((s) => s.id == 'js-bundle')
+            .sites
+            .map((s) => s.key),
+        ['nodejs_other'],
+      );
+      expect(
+        store.sources.singleWhere((s) => s.id == 'cat-empty').sites,
+        isEmpty,
+      );
+      // One-time marker: a second launch must not duplicate the entry.
+      expect(await store.restoreMissingCatConfigSites(), 0);
+      final reloaded = await AppStore.load();
+      expect(
+        reloaded.sources.singleWhere((s) => s.id == 'cat-legacy').sites.first.key,
+        'nodejs_baseset',
       );
     });
   });

@@ -575,9 +575,24 @@ void main() {
       'filters': {'class': '喜剧', 'by': 'score'},
     });
 
-    // No picks: the key is left out entirely, so a plain category request is
-    // byte-for-byte what it was before the panel existed.
+    // No picks: still send an empty object. Custom spiders assume
+    // `body.filters` exists (豆瓣.js reads `extend.u` and throws 500 without
+    // it), so omitting the key breaks plain home category requests.
     await SpiderClient(port).category('nodejs_jianpian', '3', tid: '1');
-    expect(jsonDecode(seen!), {'id': '1', 'page': '1'});
+    expect(jsonDecode(seen!), {'id': '1', 'page': '1', 'filters': {}});
+  });
+
+  test('Douban catalog cards are search links, not empty detail pages', () {
+    const item = MediaItem(
+      id: '1291546',
+      title: '霸王别姬',
+      siteKey: 'nodejs_douban',
+    );
+    expect(item.isSearchLink, isTrue);
+    expect(
+      const MediaItem(id: '1291546', title: '霸王别姬', siteKey: 'nodejs_czzy')
+          .isSearchLink,
+      isFalse,
+    );
   });
 }
