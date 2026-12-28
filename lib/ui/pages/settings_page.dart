@@ -5661,7 +5661,7 @@ class _BackupRestoreSectionState extends State<_BackupRestoreSection> {
     if (_webdavBusy || !_requireWebdav()) return;
     final confirmed = await showLcbConfirmDialog(
       context: context,
-      title: '从 WebDAV 恢复网盘凭据？',
+      title: '从 WebDAV 恢复凭据？',
       message:
           '将用当前服务器配置的凭据备份密码解密，'
           '并把 lcb-credentials.json 里的账号、密码、Token 与 TMDB API Key 写回本机。',
@@ -5679,7 +5679,7 @@ class _BackupRestoreSectionState extends State<_BackupRestoreSection> {
         CredentialBackup.passphraseOf(_webdav),
       );
       if (!mounted) return;
-      _toast('已从 WebDAV 恢复 $count 项网盘凭据');
+      _toast('已从 WebDAV 恢复 $count 项凭据');
     } on CredentialDecryptException catch (e) {
       if (!mounted) return;
       setState(() => _error = '恢复凭据失败：${e.message}');
@@ -5891,7 +5891,7 @@ class _BackupRestoreSectionState extends State<_BackupRestoreSection> {
             _Row(
               icon: CupertinoIcons.arrow_up_circle,
               color: LcbColors.sysBlue,
-              title: '从 WebDAV 恢复网盘凭据',
+              title: '从 WebDAV 恢复凭据',
               onTap: _restoreCredentials,
             ),
           ],

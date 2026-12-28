@@ -527,7 +527,6 @@ class _ShellState extends State<Shell> {
     if (item.episodes.length > 1) return true;
     final latest = item.latest ?? '';
     if (latest.contains('集') || latest.contains('更新')) return true;
-    if (item.episodes.length == 1) return null;
     return null;
   }
 
@@ -571,13 +570,18 @@ class _ShellState extends State<Shell> {
     final previewOn = _tmdbPreviewOn;
     final manualOn = manual != null;
     final enabled = apiKey.isNotEmpty && (scrapeOn || previewOn || manualOn);
-    final sig = '${raw.id}|${raw.title}|${raw.year}|${raw.episodes.length}|'
+    final preferTv = _preferTv(raw);
+    // 用 preferTv 而非集数作签名：轻量卡补拉成完整详情后若类型判断没变，
+    // 不应因此再刮削一次。
+    final sig = '${raw.id}|${raw.title}|${raw.year}|$preferTv|'
         '$apiKey|$scrapeOn|$previewOn';
     if (!force && _detailTmdbSig == sig) return;
 
     if (!enabled) {
       _detailTmdbSig = sig;
-      if (mounted && _detail?.id == raw.id && (_detailTmdb != null || _detailTmdbApplied)) {
+      if (mounted &&
+          _detail?.id == raw.id &&
+          (_detailTmdb != null || _detailTmdbApplied)) {
         final base = _detailRaw ?? raw;
         setState(() {
           _detailTmdb = null;
@@ -608,8 +612,10 @@ class _ShellState extends State<Shell> {
         );
       }
       if (detail == null) return;
+      // 只开视频预览时不会展示剧照，不必为一季剧照多发一次请求。
+      final applied = scrapeOn || manualOn;
       var stills = const <int, String>{};
-      if (detail.kind == 'tv') {
+      if (applied && detail.kind == 'tv') {
         final wanted = _seasonNumber(raw.title);
         final season = detail.seasons.contains(wanted)
             ? wanted
@@ -627,7 +633,6 @@ class _ShellState extends State<Shell> {
       if (!mounted || _detail?.id != detailId || token != _detailTmdbToken) {
         return;
       }
-      final applied = scrapeOn || manualOn;
       final base = _detailRaw;
       setState(() {
         _detailTmdb = detail;
@@ -809,17 +814,11 @@ class _ShellState extends State<Shell> {
     final grid = _grid;
     _detailTmdbToken++;
     setState(() {
-      _detailTmdbToken++;
       _detail = null;
       _detailRaw = null;
       _detailEpisode = null;
       _detailLoading = false;
       _detailError = null;
-      _detailTmdb = null;
-      _detailTmdbId = null;
-      _detailStills = const {};
-      _detailTmdbApplied = false;
-      _detailTmdbSig = null;
       _detailTmdb = null;
       _detailTmdbId = null;
       _detailStills = const {};
