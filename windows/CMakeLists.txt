@@ -65,6 +65,14 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# flutter_inappwebview_windows 依赖的 WIL 头文件会引入 <experimental/coroutine>，
+# MSVC 14.52（VS 2026）起默认报 STL1011 静态断言错误。定义抑制宏后新老 MSVC 都能编过，
+# 与 GCC/Clang 无关；等插件换成 C++20 <coroutine> 后可删。
+if(TARGET flutter_inappwebview_windows_plugin)
+  target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
