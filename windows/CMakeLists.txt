@@ -10,6 +10,14 @@ set(BINARY_NAME "LaiCuiBa")
 # versions of CMake.
 cmake_policy(VERSION 3.14...3.25)
 
+# flutter_inappwebview_windows 0.6.0 在 add_custom_command(TARGET ...) 里带了
+# DEPENDS，CMake 3.31 起 CMP0175 视其为无效参数（当前只是开发警告，NEW 下会报错）。
+# 插件自己的 cmake_policy(VERSION ...) 会把插件的 CMP0175 重置为 unset，所以这里给
+# 未显式设置的 CMP0175 指定默认 OLD，保持与 CMake <= 3.30 一致；插件修复后可删。
+if(POLICY CMP0175)
+  set(CMAKE_POLICY_DEFAULT_CMP0175 OLD)
+endif()
+
 # Define build configuration option.
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(IS_MULTICONFIG)
