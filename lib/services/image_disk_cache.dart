@@ -417,33 +417,25 @@ class ImageDiskCache {
     }
   }
 
-  /// 本地源（如猫源）刚被拉起时，封面请求可能先收到一次「连接被拒」；
-  /// 对这类瞬时网络错误静默重试几次，否则封面会一直停在占位胶片图标。
+  /// 本地源（如猫源）刚被拉起时，封面请求可能先收到一次「连接被拒」。
+  /// 只对这类立即失败重试一次并缩短等待；任何超时都不重试——串行下载队列
+  /// 里一张图重赌一次超时（15s/20s）会把它后面的封面全部堵住。
   Future<List<int>?> _fetchWithRetry(
     String url,
     Map<String, String> headers,
   ) async {
-    const delays = [Duration(milliseconds: 800), Duration(milliseconds: 1600)];
-    for (var attempt = 0; ; attempt++) {
-      try {
-        return await _fetch(url, headers);
-      } on Object catch (error) {
-        final transient = _isTransientFetchError(error);
-        if (!transient || attempt >= delays.length) rethrow;
-        await Future<void>.delayed(delays[attempt]);
-      }
+    try {
+      return await _fetch(url, headers);
+    } on Object catch (error) {
+      if (!_isImmediateConnectFailure(error)) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      return _fetch(url, headers);
     }
   }
 
-  static bool _isTransientFetchError(Object error) {
+  static bool _isImmediateConnectFailure(Object error) {
     if (error is DioException) {
-      return switch (error.type) {
-        DioExceptionType.connectionError ||
-        DioExceptionType.connectionTimeout ||
-        DioExceptionType.receiveTimeout ||
-        DioExceptionType.sendTimeout => true,
-        _ => false,
-      };
+      return error.type == DioExceptionType.connectionError;
     }
     return error is SocketException;
   }

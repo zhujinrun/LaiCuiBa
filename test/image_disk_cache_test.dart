@@ -161,7 +161,7 @@ void main() {
     expect(calls, 2);
   });
 
-  test('临时连接失败会重试并落盘，不把封面永久停在占位图', () async {
+  test('连接被拒这类瞬时失败重试一次后落盘，不把封面永久停在占位图', () async {
     var calls = 0;
     final cache = cacheWith((url, headers) async {
       calls++;
@@ -177,6 +177,45 @@ void main() {
     expect(file, isNotNull);
     expect(file!.existsSync(), isTrue);
     expect(calls, 2);
+  });
+
+  test('重试只做一次，连续连接失败后直接放弃并把队列让给下一张', () async {
+    var calls = 0;
+    final cache = cacheWith((url, headers) async {
+      calls++;
+      if (url.contains('down')) {
+        throw const SocketException('connection refused');
+      }
+      return utf8.encode('next');
+    });
+    expect(await cache.get('https://img.example.com/down.png', const {}), isNull);
+    expect(calls, 2, reason: '失败图只额外重试一次');
+    expect(
+      await cache.get('https://img.example.com/next.png', const {}),
+      isNotNull,
+      reason: '队列未被前一张失败图卡住，下一张仍能正常下载',
+    );
+    expect(calls, 3);
+  });
+
+  test('读/写/连接超时都不重试，避免串行队列被一张慢图长时间堵住', () async {
+    for (final type in [
+      DioExceptionType.receiveTimeout,
+      DioExceptionType.sendTimeout,
+      DioExceptionType.connectionTimeout,
+    ]) {
+      var calls = 0;
+      final cache = cacheWith((url, headers) async {
+        calls++;
+        throw DioException(
+          requestOptions: RequestOptions(path: url),
+          type: type,
+        );
+      });
+      final url = 'https://img.example.com/slow-${type.name}.png';
+      expect(await cache.get(url, const {}), isNull, reason: type.name);
+      expect(calls, 1, reason: '${type.name} 不应重试');
+    }
   });
 
   test('空标签或非法主机名的封面地址直接跳过，不占队列', () async {
