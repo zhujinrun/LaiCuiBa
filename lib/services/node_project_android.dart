@@ -22,10 +22,39 @@ typedef AndroidNodeProjectInvoke =
 class AndroidNodeProjectBackend implements NodeProjectBackend {
   AndroidNodeProjectBackend({
     AndroidNodeProjectInvoke? invoke,
-    Stream<Map<dynamic, dynamic>>? events,
-  }) : _invoke = invoke ?? _platformInvoke {
-    final source =
-        events ??
+    this.events,
+  }) : _invoke = invoke ?? _platformInvoke;
+
+  static const MethodChannel _channel = MethodChannel(
+    androidNodeProjectChannelName,
+  );
+  static const EventChannel _eventsChannel = EventChannel(
+    androidNodeProjectEventsName,
+  );
+
+  final AndroidNodeProjectInvoke _invoke;
+
+  /// 测试接缝：注入假事件流；为空时走原生 Event 通道。
+  final Stream<Map<dynamic, dynamic>>? events;
+  final Map<String, _AndroidNodeProjectProcess> _processes =
+      <String, _AndroidNodeProjectProcess>{};
+  StreamSubscription<Map<dynamic, dynamic>>? _subscription;
+  bool _closed = false;
+  bool _eventsUnavailable = false;
+
+  static Future<T?> _platformInvoke<T>(String method, [Object? args]) =>
+      _channel.invokeMethod<T>(method, args);
+
+  /// 确认原生通道可用后再订阅事件通道。
+  ///
+  /// `EventChannel.receiveBroadcastStream()` 在 `listen` 时调用原生
+  /// `listen`，失败会经 FlutterError 上报成未捕获异常；旧安装包（没有
+  /// Node 项目原生实现）仅热重启 Dart 时，启动阶段就会刷出
+  /// MissingPluginException。延迟到 `state` 成功后再订阅，既不刷错误，
+  /// 也保证启动项目前事件已有人接。
+  void _ensureEvents() {
+    if (_subscription != null || _closed || _eventsUnavailable) return;
+    final source = events ??
         _eventsChannel.receiveBroadcastStream().map(
           (event) => Map<dynamic, dynamic>.from(event as Map),
         );
@@ -36,22 +65,6 @@ class AndroidNodeProjectBackend implements NodeProjectBackend {
     );
   }
 
-  static const MethodChannel _channel = MethodChannel(
-    androidNodeProjectChannelName,
-  );
-  static const EventChannel _eventsChannel = EventChannel(
-    androidNodeProjectEventsName,
-  );
-
-  final AndroidNodeProjectInvoke _invoke;
-  final Map<String, _AndroidNodeProjectProcess> _processes =
-      <String, _AndroidNodeProjectProcess>{};
-  late final StreamSubscription<Map<dynamic, dynamic>> _subscription;
-  bool _closed = false;
-
-  static Future<T?> _platformInvoke<T>(String method, [Object? args]) =>
-      _channel.invokeMethod<T>(method, args);
-
   @override
   Future<String?> checkAvailable() async {
     final Map<dynamic, dynamic>? raw;
@@ -60,9 +73,11 @@ class AndroidNodeProjectBackend implements NodeProjectBackend {
     } on PlatformException catch (error) {
       return _platformMessage(error, '查询 Node.js 运行环境失败');
     } on MissingPluginException {
+      _eventsUnavailable = true;
       return '当前安装包缺少 Node.js 项目原生支持';
     }
     if (raw == null) return 'Node 宿主没有应答';
+    _ensureEvents();
     final supported = raw['supported'] == true;
     final installed = raw['installed'] == true;
     final abi = '${raw['abi'] ?? ''}';
@@ -85,6 +100,7 @@ class AndroidNodeProjectBackend implements NodeProjectBackend {
     );
     // 先登记再发 start：进程刚起来就可能输出，事件必须先有人接住。
     _processes[id] = process;
+    _ensureEvents();
     try {
       final Map<dynamic, dynamic>? raw;
       try {
@@ -124,7 +140,9 @@ class AndroidNodeProjectBackend implements NodeProjectBackend {
     } on Object {
       // 退出清理尽力而为；系统会随应用进程退出回收子进程。
     }
-    await _subscription.cancel();
+    final subscription = _subscription;
+    _subscription = null;
+    await subscription?.cancel();
   }
 
   Future<void> _stop(String id) async {

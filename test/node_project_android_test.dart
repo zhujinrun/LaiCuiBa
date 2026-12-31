@@ -65,6 +65,27 @@ void main() {
         ),
       );
 
+  test('构造时不订阅事件通道；原生通道缺失时给出提示且不触发 listen', () async {
+    var listened = false;
+    final events = StreamController<Map<dynamic, dynamic>>.broadcast(
+      onListen: () => listened = true,
+    );
+    final backend = AndroidNodeProjectBackend(
+      invoke: <T>(String method, [Object? args]) async {
+        throw MissingPluginException('No implementation found for $method');
+      },
+      events: events.stream,
+    );
+    expect(listened, isFalse, reason: '启动时不应激活事件通道');
+    expect(
+      await backend.checkAvailable(),
+      '当前安装包缺少 Node.js 项目原生支持',
+    );
+    expect(listened, isFalse, reason: '通道缺失时不应订阅事件');
+    await backend.shutdown();
+    await events.close();
+  });
+
   test('state 不可用时给出可读原因，不拉起进程', () async {
     final native = FakeNative({
       'installed': false,
