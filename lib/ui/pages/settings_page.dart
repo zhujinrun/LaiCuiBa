@@ -4333,6 +4333,12 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
         icon: Icons.closed_caption,
         color: LcbColors.sysIndigo,
       );
+    case 'danmaku':
+      return (
+        label: '弹幕',
+        icon: Icons.chat_bubble_outline,
+        color: LcbColors.sysPurple,
+      );
     case 'aspect':
       return (label: '比例', icon: Icons.aspect_ratio, color: LcbColors.sysTeal);
     case 'picture':

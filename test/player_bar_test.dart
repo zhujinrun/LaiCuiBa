@@ -37,6 +37,9 @@ Future<void> _phone(WidgetTester tester) async {
 
 PlayerBar _bar({
   VoidCallback? onSubtitle,
+  VoidCallback? onDanmaku,
+  bool danmakuOn = false,
+  bool danmakuAsking = false,
   VoidCallback? onScreenshot,
   VoidCallback? onAspect,
   VoidCallback? onPicture,
@@ -75,9 +78,9 @@ PlayerBar _bar({
   onSeekChanged: (_) {},
   onSubtitle: onSubtitle ?? () {},
   subtitleOpen: false,
-  onDanmaku: () {},
-  danmakuOn: false,
-  danmakuAsking: false,
+  onDanmaku: onDanmaku ?? () {},
+  danmakuOn: danmakuOn,
+  danmakuAsking: danmakuAsking,
   onAspect: onAspect ?? () {},
   aspectOpen: false,
   onPicture: onPicture ?? () {},
@@ -110,6 +113,7 @@ void main() {
     for (final label in [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -123,12 +127,31 @@ void main() {
     // 截图默认收在「不显示」里，不在默认底栏出现。
     expect(find.text('截图'), findsNothing);
     expect(find.text('轨道'), findsNothing);
-    // 弹幕开关已从底栏拿掉，横屏长时长下不再挤掉别的按钮。
-    expect(find.text('弹幕'), findsNothing);
-    expect(find.byKey(const ValueKey('player-danmaku')), findsNothing);
+    // 弹幕按钮是弹幕面板的入口：字幕旁边、默认底栏里可见。
+    expect(find.byKey(const ValueKey('player-danmaku')), findsOneWidget);
     // 缓冲转圈已移除：它在部分源上播放全程都转，还挤掉右侧滚动栏的图标。
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('02:25 / 49:00'), findsOneWidget);
+  });
+
+  testWidgets('底栏弹幕按钮：高亮跟开关、加载中写「弹幕…」、点击打开面板', (tester) async {
+    await _wide(tester);
+    var taps = 0;
+    await tester.pumpWidget(
+      _wrap(_bar(onDanmaku: () => taps++, danmakuOn: true)),
+    );
+    await tester.tap(find.byKey(const ValueKey('player-danmaku')));
+    expect(taps, 1);
+    // 开着弹幕时按钮是高亮态（与字幕面板打开时的 active 表现一致）。
+    final active = tester.widget<Text>(find.text('弹幕'));
+    // 加载中的按钮文案与关闭状态。
+    await tester.pumpWidget(
+      _wrap(_bar(danmakuOn: false, danmakuAsking: true)),
+    );
+    expect(find.text('弹幕…'), findsOneWidget);
+    expect(find.text('弹幕'), findsNothing);
+    final muted = tester.widget<Text>(find.text('弹幕…'));
+    expect(active.style?.color, isNot(muted.style?.color));
   });
 
   testWidgets('底栏按钮默认顺序不随样式切换改变', (tester) async {
@@ -136,6 +159,7 @@ void main() {
     const order = [
       'player-rate',
       'player-subtitle',
+      'player-danmaku',
       'player-aspect',
       'player-picture',
       'player-info',
@@ -330,6 +354,7 @@ void main() {
     for (final label in [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -346,6 +371,7 @@ void main() {
     for (final icon in [
       Icons.speed,
       Icons.closed_caption,
+      Icons.chat_bubble_outline,
       Icons.aspect_ratio,
       Icons.tune,
       Icons.info_outline,
@@ -357,8 +383,6 @@ void main() {
     ]) {
       expect(find.byIcon(icon), findsOneWidget, reason: '缺了图标 $icon');
     }
-    // 弹幕气泡图标已从底栏移除（横屏时长变长会挤掉其它按钮）。
-    expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
     // 只剩进度条；音量滑杆改为点音量键后弹出。
     expect(find.byType(Slider), findsOneWidget);
   });
@@ -614,6 +638,7 @@ void main() {
     const rail = [
       'player-rate',
       'player-subtitle',
+      'player-danmaku',
       'player-aspect',
       'player-picture',
       'player-info',

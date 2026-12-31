@@ -25,6 +25,7 @@ class PlayerButtonLayout {
   static const List<String> bottomIds = <String>[
     'rate',
     'subtitle',
+    'danmaku',
     'aspect',
     'picture',
     'info',
@@ -75,6 +76,7 @@ class PlayerButtonLayout {
   static const Set<String> _bottomSet = <String>{
     'rate',
     'subtitle',
+    'danmaku',
     'aspect',
     'picture',
     'info',

@@ -2418,6 +2418,7 @@ void main() {
     final bottom = [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -2545,7 +2546,7 @@ void main() {
     expect(store.settings.playerButtonLayout.bottom.take(3).toList(), [
       'subtitle',
       'rate',
-      'aspect',
+      'danmaku',
     ]);
     expect(yOf('字幕'), lessThan(yOf('倍速')));
 
