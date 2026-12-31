@@ -264,13 +264,17 @@ class SpiderSession {
     return item?.withSiteKey(site.key);
   }
 
-  /// Resolves the play URL for one episode of [vodId]. Returns null when the
-  /// source cannot produce a URL (dead line, missing episode, runtime down).
+  /// Resolves the play URL for one episode.
+  ///
+  /// [playEntry] is the chosen episode's own `play_url` entry from detail (a
+  /// direct URL, netdisk token or live channel id), not the work's vod_id.
+  /// Returns null when the source cannot produce a URL (dead line, missing
+  /// episode, runtime down).
   Future<String?> play({
     required String sourceId,
     required String md5Url,
     required SiteInfo site,
-    required String vodId,
+    required String playEntry,
     String? flag,
     int? nid,
   }) async {
@@ -278,7 +282,7 @@ class SpiderSession {
       sourceId: sourceId,
       md5Url: md5Url,
       site: site,
-      vodId: vodId,
+      playEntry: playEntry,
       flag: flag,
       nid: nid,
     );
@@ -290,7 +294,7 @@ class SpiderSession {
     required String sourceId,
     required String md5Url,
     required SiteInfo site,
-    required String vodId,
+    required String playEntry,
     String? flag,
     int? nid,
     void Function(int status, Map<String, dynamic> body)? onStatus,
@@ -299,7 +303,7 @@ class SpiderSession {
     return _client!.playTarget(
       site.key,
       site.type,
-      vodId,
+      playEntry,
       flag: flag,
       nid: nid,
       onStatus: onStatus,

@@ -9,9 +9,9 @@ import 'package:lai_cui_ba/services/cat_control.dart';
 import 'package:lai_cui_ba/services/spider_session.dart';
 import 'package:lai_cui_ba/services/store.dart';
 
-/// 猫源直链先统一走 `/play`（拿源附加的请求头/转换后的地址）；站点不实现
-/// `/play` 直链时回退 detail 已给的直链并按站点记忆。每个站点一种响应形状，
-/// 逐站断言回退与不回退的边界。
+/// 猫源当前剧集条目（直链、网盘令牌或直播 id）作为 `/play` 的 id 传给源，
+/// 拿源附加的请求头/转换后的地址；站点不实现 `/play` 直链时回退 detail 已给的
+/// 直链并按站点记忆。每个站点一种响应形状，逐站断言回退与不回退的边界。
 void main() {
   HttpServer? spiderServer;
   Directory? bundleDir;
@@ -19,15 +19,21 @@ void main() {
   late SpiderSession session;
   late _FakeControl control;
   final playCalls = <String>[];
+  final playBodies = <Map<String, dynamic>>[];
 
   const directUrl = 'https://cdn.example/direct.m3u8';
+  const entryToken = 'gza:demo-token';
 
   setUp(() async {
     playCalls.clear();
+    playBodies.clear();
     spiderServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     spiderServer!.listen((request) async {
       final path = request.uri.path;
-      await utf8.decoder.bind(request).join();
+      final rawBody = await utf8.decoder.bind(request).join();
+      final body = rawBody.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(rawBody) as Map<String, dynamic>;
       final response = request.response;
       response.headers.contentType = ContentType.json;
       if (!path.endsWith('/play')) {
@@ -37,6 +43,7 @@ void main() {
       }
       final key = path.split('/')[2];
       playCalls.add(key);
+      playBodies.add(body);
       switch (key) {
         case 'drop':
           // 连接直接断开：等同超时/不可达，onStatus 不会被回调。
@@ -65,6 +72,23 @@ void main() {
           response.write(jsonEncode({'error': 'unknown action'}));
         case 'empty':
           response.write(jsonEncode({}));
+        case 'echo':
+          response.write(jsonEncode({'parse': 1, 'url': 'v1'}));
+        case 'page':
+          response.write(
+            jsonEncode({
+              'parse': 1,
+              'url': 'https://cdn.example/watch.html',
+            }),
+          );
+        case 'token':
+          response.write(
+            jsonEncode({
+              'parse': 0,
+              'url': 'https://cdn.example/from-token.m3u8',
+              'header': {'User-Agent': 'TokenUA'},
+            }),
+          );
       }
       await response.close();
     });
@@ -111,6 +135,9 @@ void main() {
             api: 'unknown',
           ),
           SiteInfo(key: 'nodejs_empty', name: '空回复站', type: '3', api: 'empty'),
+          SiteInfo(key: 'nodejs_echo', name: '回显 id 站', type: '3', api: 'echo'),
+          SiteInfo(key: 'nodejs_page', name: '需解析站', type: '3', api: 'page'),
+          SiteInfo(key: 'nodejs_token', name: '令牌站', type: '3', api: 'token'),
           SiteInfo(key: 'nodejs_drop', name: '断连站', type: '3', api: 'drop'),
         ],
       ),
@@ -139,6 +166,18 @@ void main() {
     ],
   );
 
+  MediaItem itemForToken(String site) => MediaItem(
+    id: 'v1',
+    title: '演示片',
+    siteKey: 'nodejs_$site',
+    playLines: const [
+      PlayLine(
+        name: '线路A',
+        episodes: [PlayEpisode(label: '正片', url: entryToken)],
+      ),
+    ],
+  );
+
   test('直链先走 /play，成功时采用源返回的地址与请求头', () async {
     final target = await store.playTargetReal(
       itemFor('ok'),
@@ -149,6 +188,22 @@ void main() {
     expect(target?.url, 'https://cdn.example/from-play.m3u8');
     expect(target?.headers['User-Agent'], 'PlayUA');
     expect(playCalls, ['ok']);
+    // /play 的 id 必须是当前集条目本身，不是作品 vod_id。
+    expect(playBodies.single['id'], directUrl);
+    expect(playBodies.single['id'], isNot('v1'));
+  });
+
+  test('剧集令牌作为 /play 的 id 传给源（瓜子/橘汁等令牌站）', () async {
+    final target = await store.playTargetReal(
+      itemForToken('token'),
+      flag: '线路A',
+      nid: 0,
+    );
+    expect(target?.url, 'https://cdn.example/from-token.m3u8');
+    expect(target?.headers['User-Agent'], 'TokenUA');
+    expect(playCalls, ['token']);
+    expect(playBodies.single['id'], entryToken);
+    expect(playBodies.single['id'], isNot('v1'));
   });
 
   test('/play 404 回退直链，并按站点记住不再探测', () async {
@@ -283,6 +338,40 @@ void main() {
       store.catPanelSession.isDirectPlaySite('cat-demo', 'nodejs_empty'),
       isFalse,
     );
+  });
+
+  test('/play 回显 vodId 而不是地址时（荐片）回退 detail 直链', () async {
+    final target = await store.playTargetReal(
+      itemFor('echo'),
+      flag: '线路A',
+      nid: 0,
+      directUrl: directUrl,
+    );
+    expect(target?.url, directUrl);
+    expect(target?.url, isNot('v1'));
+    expect(playCalls, ['echo']);
+  });
+
+  test('回显的非地址没有直链兜底时返回 null，不交给播放器', () async {
+    final target = await store.playTargetReal(
+      const MediaItem(id: 'v1', title: '演示片', siteKey: 'nodejs_echo'),
+      flag: '线路A',
+      nid: 0,
+      playId: 'demo*credential',
+    );
+    expect(target, isNull);
+    expect(playCalls, ['echo']);
+  });
+
+  test('/play 返回 parse=1 的网页地址时回退 detail 直链', () async {
+    final target = await store.playTargetReal(
+      itemFor('page'),
+      flag: '线路A',
+      nid: 0,
+      directUrl: directUrl,
+    );
+    expect(target?.url, directUrl);
+    expect(playCalls, ['page']);
   });
 
   test('没有直链时（凭证串仍走 /play）404 不回退也不记站点', () async {
