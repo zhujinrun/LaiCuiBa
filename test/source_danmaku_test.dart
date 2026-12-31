@@ -196,6 +196,38 @@ void main() {
       expect(danmakuTimeoutFor(selfHosted), const Duration(seconds: 30));
     });
 
+    test('searchAnimes returns resources with their episode lists', () async {
+      fake = await FakeDanmaku.start();
+      final service = DanmakuService();
+      final animes = await service.searchAnimes(fake.source(), '三体');
+      expect(animes, hasLength(1));
+      expect(animes.single.title, FakeDanmaku.anime);
+      expect(animes.single.episodes.single.episodeId, FakeDanmaku.episodeId);
+      // 选择弹幕页按片名搜，不带 episode。
+      expect(fake.requests.single, isNot(contains('episode=')));
+    });
+
+    test('loadSelected fetches the chosen episode without matching again',
+        () async {
+      fake = await FakeDanmaku.start();
+      final service = DanmakuService();
+      const match = DanmakuMatch(
+        episodeId: FakeDanmaku.episodeId,
+        animeTitle: FakeDanmaku.anime,
+        episodeTitle: '第3话',
+      );
+      final out = await service.loadSelected(
+        source: fake.source(),
+        match: match,
+      );
+      expect(out.hasContent, isTrue);
+      expect(out.episode!.comments, hasLength(3));
+      expect(
+        fake.requests.single,
+        contains('/api/v2/comment/${FakeDanmaku.episodeId}'),
+      );
+    });
+
     test('askableDanmakuSources skips disabled and credential-less official ones',
         () {
       const custom = DanmakuSource(

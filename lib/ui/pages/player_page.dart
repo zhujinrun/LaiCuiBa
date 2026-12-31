@@ -39,6 +39,7 @@ import '../cat_panel_launcher.dart' show openCatPanel;
 import '../widgets/skip_panel.dart';
 import '../widgets/cast_sheet.dart';
 import '../widgets/danmaku_panel.dart';
+import '../widgets/danmaku_pick_panel.dart';
 import '../widgets/info_panel.dart';
 import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
 import '../widgets/comments_dialog.dart';
@@ -242,9 +243,13 @@ class PlayerPage extends StatefulWidget {
     this.initialSubtitleFile,
     this.danmakuSources = const [],
     this.danmakuEnabled = false,
+    this.danmakuAutoMatch = true,
+    this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
     this.onDanmakuChanged,
+    this.onDanmakuAutoMatchChanged,
+    this.onDanmakuStyleChanged,
     this.onDanmakuBlockTop,
     this.onDanmakuBlockBottom,
     this.buttonsIcon = false,
@@ -419,11 +424,21 @@ class PlayerPage extends StatefulWidget {
   /// 关掉时一个请求都不发。
   final List<DanmakuSource> danmakuSources;
   final bool danmakuEnabled;
+
+  /// 自动匹配弹幕：开着时进播放页 / 换集自动按片名集数匹配；关掉后只有在
+  /// 「选择弹幕」里手动选过一集才显示弹幕。
+  final bool danmakuAutoMatch;
+
+  /// 弹幕样式（不透明度/字号/粗细/描边/显示区域/滚动时长），面板里改完写回设置。
+  final DanmakuStyle danmakuStyle;
+
   final bool danmakuBlockTop;
   final bool danmakuBlockBottom;
 
   /// 底栏弹幕开关切换后写回设置，让下次进播放页沿用同一状态。
   final ValueChanged<bool>? onDanmakuChanged;
+  final ValueChanged<bool>? onDanmakuAutoMatchChanged;
+  final ValueChanged<DanmakuStyle>? onDanmakuStyleChanged;
   final ValueChanged<bool>? onDanmakuBlockTop;
   final ValueChanged<bool>? onDanmakuBlockBottom;
 
@@ -553,6 +568,7 @@ class PlayerPage extends StatefulWidget {
 enum _PlayerPanel {
   subtitle,
   danmaku,
+  danmakuPick,
   info,
   skip,
   aspect,
@@ -734,6 +750,16 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _danmakuLoading = false;
   bool _danmakuAsked = false;
   String? _danmakuNote;
+  DanmakuMatch? _danmakuMatch;
+  String? _danmakuSourceName;
+
+  // 「选择弹幕」面板：按片名搜资源 → 展开分集 → 点一集手动取弹幕。
+  String _danmakuPickQuery = '';
+  List<DanmakuAnime> _danmakuPickAnimes = const [];
+  String? _danmakuPickExpanded;
+  String? _danmakuPickError;
+  bool _danmakuPickSearching = false;
+  int? _danmakuPickPickingId;
 
   bool _fullScreen = false;
   bool _miniWindow = false;
@@ -747,8 +773,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _portraitWhenEntered = true;
   String _tvModeWhenEntered = 'auto';
   late String _decoderMode;
-  double _danmakuOpacity = 0.92;
-  double _danmakuFontSize = 22;
+  late DanmakuStyle _danmakuStyle;
   DlnaDevice? _castDevice;
   Rect? _savedBounds;
 
@@ -794,6 +819,8 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
     _danmakuOn = initialDanmakuOn(widget.danmakuEnabled);
+    _danmakuStyle = widget.danmakuStyle;
+    _danmakuPickQuery = widget.title;
     final notice = widget.preloadNotice;
     if (notice != null) {
       _preloadNoticeListener = () {
@@ -917,8 +944,8 @@ class _PlayerPageState extends State<PlayerPage> {
     // A viewer who starts an episode and walks away should come back to a
     // playing episode, not a locked screen.
     _awake.hold();
-    // 弹幕高亮默认关着：进播放页不发任何弹幕请求。设置里的「显示弹幕」只是
-    // 允许，真正开还是关由底栏按钮决定——原版进页面不会先弹一句要 AppId。
+    // 默认关着时不发任何弹幕请求；用户打开「默认显示弹幕」后由
+    // didChangeDependencies 的首次 _loadDanmaku 去要（缺凭据会静默跳过）。
   }
 
   @override
@@ -933,6 +960,9 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_opened) return;
     _opened = true;
     unawaited(_open());
+    // 「默认显示弹幕」开着时 _danmakuOn 初始就是 true：必须真去要一次，
+    // 否则按钮亮着、画面一条弹幕也没有。自动匹配关着时只等手动选择。
+    if (_danmakuOn && widget.danmakuAutoMatch) unawaited(_loadDanmaku());
   }
 
   /// 离开播放页 / 退出全屏时恢复的方向锁（见 [playerRestOrientations]）。
@@ -1115,20 +1145,147 @@ class _PlayerPageState extends State<PlayerPage> {
       sources: widget.danmakuSources,
     );
     if (!mounted) return;
+    final hit = outcome.hasContent ? outcome.episode : null;
     setState(() {
       _danmakuLoading = false;
       _danmakuAsked = true;
-      _danmaku = outcome.episode?.comments ?? const [];
+      _danmaku = hit?.comments ?? const [];
+      _danmakuMatch = hit?.match;
+      _danmakuSourceName = hit?.source.name;
       _danmakuNote = outcome.hasContent ? null : outcome.message;
     });
-    if (outcome.hasContent) {
+    if (hit != null) {
       _showNotice(
         '弹幕已开 · ${_danmaku.length} 条'
-        '（${outcome.episode!.match.label}）',
+        '（${hit.match.label}）',
       );
     } else {
       _showNotice(outcome.message);
     }
+  }
+
+  void _updateDanmakuStyle(DanmakuStyle style) {
+    setState(() => _danmakuStyle = style);
+    widget.onDanmakuStyleChanged?.call(style);
+  }
+
+  /// 面板「选择弹幕」行的小字：把未配置 / 加载中 / 当前匹配 / 失败原因都说清楚。
+  String get _danmakuPickSubtitle {
+    if (_danmakuLoading) return '正在加载弹幕…';
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    if (askable.isEmpty) {
+      return widget.danmakuSources.isEmpty ||
+              danmakuSourcesNeedCredentials(widget.danmakuSources)
+          ? '未配置弹幕源，可在 设置 - 弹幕源 中添加'
+          : '弹幕源都已停用';
+    }
+    if (_danmaku.isNotEmpty && _danmakuMatch != null) {
+      final source = _danmakuSourceName == null ? '' : '$_danmakuSourceName · ';
+      return '$source${_danmakuMatch!.label} · ${_danmaku.length} 条';
+    }
+    if (_danmakuNote != null) return _danmakuNote!;
+    if (!widget.danmakuAutoMatch) return '自动匹配已关，点这里手动选一集';
+    return '按片名和集数自动匹配';
+  }
+
+  void _openDanmakuPick() {
+    _hideTimer?.cancel();
+    setState(() {
+      _controlsVisible = true;
+      _panel = _PlayerPanel.danmakuPick;
+      _danmakuPickError = null;
+      _danmakuPickExpanded = null;
+      _danmakuPickAnimes = const [];
+    });
+    unawaited(_searchDanmakuPick(widget.title));
+  }
+
+  Future<void> _searchDanmakuPick(String keyword) async {
+    final query = keyword.trim();
+    if (query.isEmpty) return;
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    final source = askable.isEmpty ? null : askable.first;
+    final service = widget.danmakuService;
+    if (source == null) {
+      setState(() {
+        _danmakuPickQuery = query;
+        _danmakuPickAnimes = const [];
+        _danmakuPickError = '还没有可用的弹幕源，去 设置 - 弹幕源 里添加';
+      });
+      return;
+    }
+    if (service == null) {
+      setState(() {
+        _danmakuPickQuery = query;
+        _danmakuPickError = '弹幕服务没有初始化';
+      });
+      return;
+    }
+    setState(() {
+      _danmakuPickQuery = query;
+      _danmakuPickSearching = true;
+      _danmakuPickError = null;
+      _danmakuPickAnimes = const [];
+      _danmakuPickExpanded = null;
+    });
+    try {
+      final animes = await service.searchAnimes(source, query);
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickAnimes = animes;
+        _danmakuPickExpanded = animes.isEmpty ? null : animes.first.title;
+      });
+    } on DanmakuException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = e.message;
+      });
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = '「${source.name}」超时了';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = '「${source.name}」出错了：$e';
+      });
+    }
+  }
+
+  /// 手动选一集：直接取这一集的弹幕，并立刻显示（自动匹配关着也能用）。
+  Future<void> _pickDanmaku(DanmakuAnime anime, DanmakuMatch match) async {
+    final service = widget.danmakuService;
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    if (service == null || askable.isEmpty) return;
+    final source = askable.first;
+    setState(() => _danmakuPickPickingId = match.episodeId);
+    final outcome = await service.loadSelected(source: source, match: match);
+    if (!mounted) return;
+    setState(() {
+      _danmakuPickPickingId = null;
+      if (outcome.hasContent) {
+        _danmaku = outcome.episode!.comments;
+        _danmakuMatch = match;
+        _danmakuSourceName = source.name;
+        _danmakuOn = true;
+        _danmakuAsked = true;
+        _danmakuNote = null;
+      } else {
+        _danmakuNote = outcome.message;
+      }
+    });
+    if (!outcome.hasContent) {
+      _showNotice(outcome.message);
+      return;
+    }
+    widget.onDanmakuChanged?.call(true);
+    final hit = outcome.episode!;
+    _showNotice('弹幕已选 · ${hit.count} 条（${hit.match.label}）');
   }
 
   void _toggleDanmakuPanel() => _togglePanel(_PlayerPanel.danmaku);
@@ -1156,6 +1313,10 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     if (_danmaku.isNotEmpty) {
       _showNotice('弹幕已开 · ${_danmaku.length} 条');
+      return;
+    }
+    if (!widget.danmakuAutoMatch) {
+      _showNotice('自动匹配已关，点弹幕面板里的「选择弹幕」选一集');
       return;
     }
     // 上次没要到（没源 / 没匹配到）时，重新打开就再试一次，别把失败记一辈子。
@@ -2118,7 +2279,13 @@ class _PlayerPageState extends State<PlayerPage> {
       _danmaku = const [];
       _danmakuAsked = false;
       _danmakuNote = null;
-      if (_danmakuOn) unawaited(_loadDanmaku());
+      _danmakuMatch = null;
+      _danmakuSourceName = null;
+      _danmakuPickAnimes = const [];
+      _danmakuPickExpanded = null;
+      _danmakuPickError = null;
+      _danmakuPickQuery = widget.title;
+      if (_danmakuOn && widget.danmakuAutoMatch) unawaited(_loadDanmaku());
       // 换集就是换一集的外挂字幕与次字幕：上一集的轨号在这条流里没有意义。
       _externalPath = widget.initialSubtitleFile;
       _externalLabel = null;
@@ -2257,8 +2424,12 @@ class _PlayerPageState extends State<PlayerPage> {
               playing: _playing,
               blockTop: widget.danmakuBlockTop,
               blockBottom: widget.danmakuBlockBottom,
-              fontSize: _danmakuFontSize,
-              opacity: _danmakuOpacity,
+              fontSize: _danmakuStyle.fontSize,
+              opacity: _danmakuStyle.opacity,
+              fontWeight: danmakuFontWeightFor(_danmakuStyle.fontWeight),
+              strokeWidth: _danmakuStyle.strokeWidth * 2,
+              displayArea: _danmakuStyle.displayArea,
+              scrollDurationMs: (_danmakuStyle.scrollSeconds * 1000).round(),
             ),
           // 次字幕：mpv 把它当成第二条轨，文字从 `secondary-sub-text` 报过来，
           // 这里照主字幕的字号画在画面上方，和主字幕组成双语对照。
@@ -2486,13 +2657,40 @@ class _PlayerPageState extends State<PlayerPage> {
                 blockBottom: widget.danmakuBlockBottom,
                 onBlockBottom: (value) =>
                     widget.onDanmakuBlockBottom?.call(value),
-                opacity: _danmakuOpacity,
-                onOpacity: (value) =>
-                    setState(() => _danmakuOpacity = value),
-                fontSize: _danmakuFontSize,
-                onFontSize: (value) =>
-                    setState(() => _danmakuFontSize = value),
-                hasSource: widget.danmakuSources.isNotEmpty,
+                style: _danmakuStyle,
+                onStyle: _updateDanmakuStyle,
+                hasSource: askableDanmakuSources(widget.danmakuSources).isNotEmpty,
+                autoMatch: widget.danmakuAutoMatch,
+                onAutoMatch: (value) =>
+                    widget.onDanmakuAutoMatchChanged?.call(value),
+                pickSubtitle: _danmakuPickSubtitle,
+                pickBusy: _danmakuLoading,
+                onPick: _openDanmakuPick,
+              ),
+            ),
+          if (_panel == _PlayerPanel.danmakuPick)
+            Positioned(
+              right: 20,
+              bottom: 132 + bottomInset,
+              child: DanmakuPickPanel(
+                initialQuery: _danmakuPickQuery,
+                onSearch: (value) => unawaited(_searchDanmakuPick(value)),
+                searching: _danmakuPickSearching,
+                error: _danmakuPickError,
+                animes: _danmakuPickAnimes,
+                expandedTitle: _danmakuPickExpanded,
+                onToggleAnime: (title) => setState(
+                  () => _danmakuPickExpanded =
+                      _danmakuPickExpanded == title ? null : title,
+                ),
+                pickingId: _danmakuPickPickingId,
+                currentEpisodeId: _danmakuMatch?.episodeId,
+                onPickEpisode: (anime, match) =>
+                    unawaited(_pickDanmaku(anime, match)),
+                currentLabel: _danmakuMatch == null
+                    ? null
+                    : '${_danmakuMatch!.label} · ${_danmaku.length} 条',
+                onClose: () => setState(() => _panel = _PlayerPanel.danmaku),
               ),
             ),
           if (_panel == _PlayerPanel.skip)

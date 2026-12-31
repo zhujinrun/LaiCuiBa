@@ -60,6 +60,10 @@ class DanmakuLayout {
   ///   测试里给个固定值即可——排版与绘制必须用同一个宽度，否则轨道会算错。
   /// - [speedPxPerMs] 是滚动速度（像素/毫秒），默认 0.15 即 150 px/s，
   ///   1920 宽的画面上一条弹幕走完全程约 9 秒，与原版观感一致。
+  /// - [scrollDurationMs] 非空时按「一条弹幕从进画到完全出画」的固定时长
+  ///   滚动（原版「滚动时长 10秒」），忽略 [speedPxPerMs]。
+  /// - [areaFraction] 是弹幕纵向占用画面的比例（原版「显示区域 50%」= 0.5），
+  ///   1.0 表示用满可用高度。
   /// - [blockTop] / [blockBottom] 直接丢掉对应区的弹幕，而不是画了再裁掉。
   factory DanmakuLayout.assign(
     List<DanmakuComment> comments, {
@@ -68,6 +72,8 @@ class DanmakuLayout {
     required double Function(DanmakuComment) measure,
     double laneHeight = 32,
     double speedPxPerMs = 0.15,
+    int? scrollDurationMs,
+    double areaFraction = 1.0,
     int fixedMs = 4000,
     double topInset = 12,
     double bottomInset = 96,
@@ -84,7 +90,10 @@ class DanmakuLayout {
         placements: const [],
       );
     }
-    final usable = (height - topInset - bottomInset).clamp(laneHeight, height);
+    final usable = ((height - topInset - bottomInset) *
+            areaFraction.clamp(0.1, 1.0))
+        .clamp(laneHeight, height)
+        .toDouble();
     final scrollLanes = (usable * 0.62 / laneHeight).floor().clamp(1, 40);
     final fixedRows = (usable * 0.18 / laneHeight).floor().clamp(1, 8);
 
@@ -107,7 +116,9 @@ class DanmakuLayout {
       if (zone == DanmakuZone.bottom && blockBottom) continue;
 
       if (zone == DanmakuZone.scroll) {
-        final duration = ((width + w) / speedPxPerMs).round();
+        final duration = scrollDurationMs != null && scrollDurationMs > 0
+            ? scrollDurationMs
+            : ((width + w) / speedPxPerMs).round();
         final lane = _freeLane(scrollFree, c.timeMs);
         if (lane == null) continue; // 满屏了，宁可丢一条也不叠着画
         // 尾巴完全进画之后这条轨道才能再来一条：按几何比例算，不用经验常数。

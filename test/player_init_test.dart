@@ -24,6 +24,25 @@ void main() {
     expect(depsBody, contains('_opened'));
   });
 
+  test('开启默认显示弹幕后，打开播放页会真的去要一次弹幕', () {
+    final source = File('lib/ui/pages/player_page.dart').readAsStringSync();
+
+    final depsStart = source.indexOf('void didChangeDependencies()');
+    final depsEnd = source.indexOf('\n  }', depsStart);
+    final depsBody = source.substring(depsStart, depsEnd);
+
+    // _danmakuOn 初始为 true 只高亮按钮；不触发 _loadDanmaku 就永远没有弹幕。
+    expect(
+      depsBody,
+      matches(
+        RegExp(
+          r'if\s*\(_danmakuOn\s*&&\s*widget\.danmakuAutoMatch\)\s*'
+          r'unawaited\(_loadDanmaku\(\)\)',
+        ),
+      ),
+    );
+  });
+
   test('mpv 内核属性是纯数字，不带 widget 描述串也不碰 vo', () {
     final props = mpvKernelProps(
       maxBufferMB: 400,

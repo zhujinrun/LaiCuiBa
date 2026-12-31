@@ -4,6 +4,13 @@ import 'package:flutter/scheduler.dart';
 import '../../services/danmaku/danmaku_api.dart';
 import '../../services/danmaku/danmaku_layout.dart';
 
+/// 粗细档位（0 细 / 1 中等 / 2 粗）到字重。
+FontWeight danmakuFontWeightFor(int level) => level <= 0
+    ? FontWeight.w400
+    : level >= 2
+        ? FontWeight.w700
+        : FontWeight.w500;
+
 /// 叠在视频上的弹幕层。
 ///
 /// 播放页只把「当前进度」和「在不在播」丢进来，层内部用 [Ticker] 把两次进度
@@ -21,6 +28,10 @@ class DanmakuLayer extends StatefulWidget {
     this.blockBottom = false,
     this.fontSize = 22,
     this.opacity = 0.92,
+    this.fontWeight = FontWeight.w500,
+    this.strokeWidth = 2.4,
+    this.displayArea = 1.0,
+    this.scrollDurationMs,
   });
 
   final List<DanmakuComment> comments;
@@ -32,6 +43,18 @@ class DanmakuLayer extends StatefulWidget {
   final bool blockBottom;
   final double fontSize;
   final double opacity;
+
+  /// 字重（默认中等 w500，对应原版「粗细 中等」）。
+  final FontWeight fontWeight;
+
+  /// 描边像素宽度（默认 2.4，对应原版「描边 1.2」的 2 倍像素）。
+  final double strokeWidth;
+
+  /// 弹幕纵向占用画面的比例（原版「显示区域 50%」）。
+  final double displayArea;
+
+  /// 一条滚动弹幕穿过屏幕的时长；空则用速度常数（老行为）。
+  final int? scrollDurationMs;
 
   @override
   State<DanmakuLayer> createState() => _DanmakuLayerState();
@@ -114,6 +137,10 @@ class _DanmakuLayerState extends State<DanmakuLayer>
             blockBottom: widget.blockBottom,
             fontSize: widget.fontSize,
             opacity: widget.opacity,
+            fontWeight: widget.fontWeight,
+            strokeWidth: widget.strokeWidth,
+            displayArea: widget.displayArea,
+            scrollDurationMs: widget.scrollDurationMs,
           ),
           child: const SizedBox.expand(),
         ),
@@ -130,6 +157,10 @@ class _DanmakuPainter extends CustomPainter {
     required this.blockBottom,
     required this.fontSize,
     required this.opacity,
+    required this.fontWeight,
+    required this.strokeWidth,
+    required this.displayArea,
+    required this.scrollDurationMs,
   });
 
   final List<DanmakuComment> comments;
@@ -138,14 +169,20 @@ class _DanmakuPainter extends CustomPainter {
   final bool blockBottom;
   final double fontSize;
   final double opacity;
+  final FontWeight fontWeight;
+  final double strokeWidth;
+  final double displayArea;
+  final int? scrollDurationMs;
 
-  /// 排版结果按「尺寸 + 弹幕表 + 屏蔽开关」缓存。每帧重排上千条会掉帧，而这三样
-  /// 在一次播放里基本不变。
+  /// 排版结果按「尺寸 + 弹幕表 + 屏蔽开关 + 区域/滚动时长」缓存。每帧重排上千条
+  /// 会掉帧，而这些在一次播放里基本不变。
   DanmakuLayout? _layout;
   Size _layoutSize = Size.zero;
   int _layoutCount = -1;
   bool _layoutTop = false;
   bool _layoutBottom = false;
+  double _layoutArea = 1.0;
+  int? _layoutScrollMs;
 
   DanmakuLayout _ensureLayout(Size size) {
     final cached = _layout;
@@ -153,7 +190,9 @@ class _DanmakuPainter extends CustomPainter {
         _layoutSize == size &&
         _layoutCount == comments.length &&
         _layoutTop == blockTop &&
-        _layoutBottom == blockBottom) {
+        _layoutBottom == blockBottom &&
+        _layoutArea == displayArea &&
+        _layoutScrollMs == scrollDurationMs) {
       return cached;
     }
     final layout = DanmakuLayout.assign(
@@ -164,12 +203,16 @@ class _DanmakuPainter extends CustomPainter {
       measure: _measure,
       blockTop: blockTop,
       blockBottom: blockBottom,
+      areaFraction: displayArea,
+      scrollDurationMs: scrollDurationMs,
     );
     _layout = layout;
     _layoutSize = size;
     _layoutCount = comments.length;
     _layoutTop = blockTop;
     _layoutBottom = blockBottom;
+    _layoutArea = displayArea;
+    _layoutScrollMs = scrollDurationMs;
     return layout;
   }
 
@@ -205,7 +248,7 @@ class _DanmakuPainter extends CustomPainter {
       final style = TextStyle(
         fontSize: fontSize,
         height: 1.1,
-        fontWeight: FontWeight.w500,
+        fontWeight: fontWeight,
       );
       final painter = TextPainter(
         text: TextSpan(
@@ -213,7 +256,7 @@ class _DanmakuPainter extends CustomPainter {
           style: style.copyWith(
             foreground: Paint()
               ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.4
+              ..strokeWidth = strokeWidth
               ..color = const Color(0xCC000000),
           ),
         ),
@@ -242,5 +285,10 @@ class _DanmakuPainter extends CustomPainter {
       old.comments.length != comments.length ||
       old.blockTop != blockTop ||
       old.blockBottom != blockBottom ||
-      old.fontSize != fontSize;
+      old.fontSize != fontSize ||
+      old.opacity != opacity ||
+      old.fontWeight != fontWeight ||
+      old.strokeWidth != strokeWidth ||
+      old.displayArea != displayArea ||
+      old.scrollDurationMs != scrollDurationMs;
 }

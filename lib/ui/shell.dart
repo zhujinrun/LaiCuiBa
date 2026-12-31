@@ -2138,6 +2138,14 @@ class _ShellState extends State<Shell> {
             onDanmakuChanged: (value) => _store.updateSettings(
               _store.settings.copyWith(danmakuEnabled: value),
             ),
+            danmakuAutoMatch: _store.settings.danmakuAutoMatch,
+            onDanmakuAutoMatchChanged: (value) => _store.updateSettings(
+              _store.settings.copyWith(danmakuAutoMatch: value),
+            ),
+            danmakuStyle: _store.settings.danmakuStyle,
+            onDanmakuStyleChanged: (style) => _store.updateSettings(
+              _store.settings.copyWith(danmakuStyle: style),
+            ),
             danmakuBlockTop: _store.settings.danmakuBlockTop,
             danmakuBlockBottom: _store.settings.danmakuBlockBottom,
             onDanmakuBlockTop: (value) => _store.updateSettings(

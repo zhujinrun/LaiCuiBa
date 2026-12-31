@@ -182,6 +182,65 @@ class DanmakuService {
   /// 换片名重试时把旧的否定结果一起丢掉。
   void clearCache() => _cache.clear();
 
+  /// 按关键词搜资源（播放页「选择弹幕」页用）。错误交给调用方转成界面文案。
+  Future<List<DanmakuAnime>> searchAnimes(
+    DanmakuSource source,
+    String keyword,
+  ) async {
+    if (source.isPlugin) {
+      return DanmakuPluginClient(source, widgets?.call()).searchAnime(keyword);
+    }
+    final api = _apiFor(source);
+    try {
+      return await api.searchAnime(keyword);
+    } finally {
+      api.close();
+    }
+  }
+
+  /// 手动选中的某一集：直接取这一集弹幕，不再重新匹配。
+  Future<DanmakuOutcome> loadSelected({
+    required DanmakuSource source,
+    required DanmakuMatch match,
+  }) async {
+    if (source.isPlugin) {
+      try {
+        final client = DanmakuPluginClient(source, widgets?.call());
+        final comments = await client.comments(match.episodeId);
+        if (comments.isEmpty) {
+          return DanmakuOutcome.empty('这一集没有弹幕（${match.label}）');
+        }
+        return DanmakuOutcome.ready(
+          DanmakuEpisode(source: source, match: match, comments: comments),
+        );
+      } on DanmakuException catch (e) {
+        return DanmakuOutcome.empty(e.message);
+      } on TimeoutException {
+        return DanmakuOutcome.empty('「${source.name}」超时了');
+      } catch (e) {
+        return DanmakuOutcome.empty('「${source.name}」出错了：$e');
+      }
+    }
+    final api = _apiFor(source);
+    try {
+      final comments = await api.comments(match.episodeId);
+      if (comments.isEmpty) {
+        return DanmakuOutcome.empty('这一集没有弹幕（${match.label}）');
+      }
+      return DanmakuOutcome.ready(
+        DanmakuEpisode(source: source, match: match, comments: comments),
+      );
+    } on DanmakuException catch (e) {
+      return DanmakuOutcome.empty(e.message);
+    } on TimeoutException {
+      return DanmakuOutcome.empty('「${source.name}」超时了');
+    } catch (e) {
+      return DanmakuOutcome.empty('「${source.name}」出错了：$e');
+    } finally {
+      api.close();
+    }
+  }
+
   Future<DanmakuMatch?> _match(
     DanmakuApi api,
     String title,

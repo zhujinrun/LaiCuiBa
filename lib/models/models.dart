@@ -1376,6 +1376,88 @@ class FavoriteFolder {
   );
 }
 
+/// 播放页弹幕的样式参数（弹幕面板里能调的那几项，改完持久化到设置）。
+///
+/// 默认值对齐原版面板：不透明度 80%、字号 16、粗细中等、描边 1.2、
+/// 显示区域 50%、滚动时长 10 秒。
+class DanmakuStyle {
+  const DanmakuStyle({
+    this.opacity = 0.8,
+    this.fontSize = 16,
+    this.fontWeight = 1,
+    this.strokeWidth = 1.2,
+    this.displayArea = 0.5,
+    this.scrollSeconds = 10,
+  });
+
+  /// 0.2..1.0，画弹幕时乘上的不透明度。
+  final double opacity;
+
+  /// 12..36。
+  final double fontSize;
+
+  /// 粗细档位：0 细 / 1 中等 / 2 粗。
+  final int fontWeight;
+
+  /// 描边宽度（面板上的 1.2；绘制层按 2 倍像素用，和原版一样）。
+  final double strokeWidth;
+
+  /// 弹幕纵向占用画面的比例（0.25..1.0），原版「显示区域 50%」。
+  final double displayArea;
+
+  /// 一条滚动弹幕从进画到完全出画的秒数（5..30），原版「滚动时长 10秒」。
+  final double scrollSeconds;
+
+  DanmakuStyle copyWith({
+    double? opacity,
+    double? fontSize,
+    int? fontWeight,
+    double? strokeWidth,
+    double? displayArea,
+    double? scrollSeconds,
+  }) =>
+      DanmakuStyle(
+        opacity: opacity ?? this.opacity,
+        fontSize: fontSize ?? this.fontSize,
+        fontWeight: fontWeight ?? this.fontWeight,
+        strokeWidth: strokeWidth ?? this.strokeWidth,
+        displayArea: displayArea ?? this.displayArea,
+        scrollSeconds: scrollSeconds ?? this.scrollSeconds,
+      );
+
+  Map<String, Object?> toJson() => {
+        'opacity': opacity,
+        'fontSize': fontSize,
+        'fontWeight': fontWeight,
+        'strokeWidth': strokeWidth,
+        'displayArea': displayArea,
+        'scrollSeconds': scrollSeconds,
+      };
+
+  /// 坏值回落到默认值并夹到合法区间，别让一条手改的配置把画面画没。
+  static DanmakuStyle fromJson(Object? raw) {
+    if (raw is! Map) return const DanmakuStyle();
+    double numOr(Object? value, double fallback) {
+      if (value is num) return value.toDouble();
+      return double.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    int intOr(Object? value, int fallback) {
+      if (value is num) return value.toInt();
+      return int.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    return DanmakuStyle(
+      opacity: numOr(raw['opacity'], 0.8).clamp(0.2, 1.0).toDouble(),
+      fontSize: numOr(raw['fontSize'], 16).clamp(12, 36).toDouble(),
+      fontWeight: intOr(raw['fontWeight'], 1).clamp(0, 2),
+      strokeWidth: numOr(raw['strokeWidth'], 1.2).clamp(0.0, 3.0).toDouble(),
+      displayArea: numOr(raw['displayArea'], 0.5).clamp(0.25, 1.0).toDouble(),
+      scrollSeconds: numOr(raw['scrollSeconds'], 10).clamp(5, 30).toDouble(),
+    );
+  }
+}
+
 /// Application settings, matching the original's `flutter.settings` map.
 ///
 /// Only the fields the rebuilt UI currently reads/writes are modelled; the
@@ -1470,6 +1552,8 @@ class AppSettings {
     this.secondarySubtitle = 'off',
     this.externalSubtitles = const {},
     this.danmakuEnabled = false,
+    this.danmakuAutoMatch = true,
+    this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
     this.danmakuSources = const [],
@@ -1671,6 +1755,13 @@ class AppSettings {
   /// 弹幕总开关。关掉之后播放页不再向弹幕源发请求，画面上也不再叠一层。
   final bool danmakuEnabled;
 
+  /// 自动匹配弹幕：开着时进播放页 / 换集按片名和集数去源里找；关掉后只有
+  /// 在播放页「选择弹幕」里手动选过才显示弹幕。
+  final bool danmakuAutoMatch;
+
+  /// 播放页弹幕面板里的样式参数（不透明度、字号、粗细、描边、显示区域、滚动时长）。
+  final DanmakuStyle danmakuStyle;
+
   /// 屏蔽顶部 / 底部固定弹幕——护住画面下沿的字幕和控制条。滚动弹幕不受影响。
   final bool danmakuBlockTop;
   final bool danmakuBlockBottom;
@@ -1832,6 +1923,8 @@ class AppSettings {
     String? secondarySubtitle,
     Map<String, String>? externalSubtitles,
     bool? danmakuEnabled,
+    bool? danmakuAutoMatch,
+    DanmakuStyle? danmakuStyle,
     bool? danmakuBlockTop,
     bool? danmakuBlockBottom,
     List<Map<String, Object?>>? danmakuSources,
@@ -1943,6 +2036,8 @@ class AppSettings {
       secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       externalSubtitles: externalSubtitles ?? this.externalSubtitles,
       danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
+      danmakuAutoMatch: danmakuAutoMatch ?? this.danmakuAutoMatch,
+      danmakuStyle: danmakuStyle ?? this.danmakuStyle,
       danmakuBlockTop: danmakuBlockTop ?? this.danmakuBlockTop,
       danmakuBlockBottom: danmakuBlockBottom ?? this.danmakuBlockBottom,
       danmakuSources: danmakuSources ?? this.danmakuSources,
@@ -2053,6 +2148,8 @@ class AppSettings {
     'secondarySubtitle': secondarySubtitle,
     'externalSubtitles': externalSubtitles,
     'danmakuEnabled': danmakuEnabled,
+    'danmakuAutoMatch': danmakuAutoMatch,
+    'danmakuStyle': danmakuStyle.toJson(),
     'danmakuBlockTop': danmakuBlockTop,
     'danmakuBlockBottom': danmakuBlockBottom,
     'danmakuSources': danmakuSources,
@@ -2213,6 +2310,8 @@ class AppSettings {
       ),
       externalSubtitles: _readStringMap(extra.remove('externalSubtitles')),
       danmakuEnabled: pop('danmakuEnabled', false),
+      danmakuAutoMatch: pop('danmakuAutoMatch', true),
+      danmakuStyle: DanmakuStyle.fromJson(extra.remove('danmakuStyle')),
       danmakuBlockTop: pop('danmakuBlockTop', false),
       danmakuBlockBottom: pop('danmakuBlockBottom', false),
       danmakuSources: _readDanmakuSources(extra.remove('danmakuSources')),
