@@ -2430,6 +2430,9 @@ class _PlayerPageState extends State<PlayerPage> {
               strokeWidth: _danmakuStyle.strokeWidth * 2,
               displayArea: _danmakuStyle.displayArea,
               scrollDurationMs: (_danmakuStyle.scrollSeconds * 1000).round(),
+              // 让开顶部状态栏与顶栏（返回键、标题拖动区约 49 高），
+              // 否则弹幕会顶到画面上沿压住这些控件。
+              topInset: MediaQuery.paddingOf(context).top + 64,
             ),
           // 次字幕：mpv 把它当成第二条轨，文字从 `secondary-sub-text` 报过来，
           // 这里照主字幕的字号画在画面上方，和主字幕组成双语对照。

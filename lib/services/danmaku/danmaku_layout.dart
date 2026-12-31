@@ -52,6 +52,7 @@ class DanmakuLayout {
     required this.topInset,
     required this.bottomInset,
     required this.placements,
+    this.maxDurationMs = 0,
   });
 
   /// 排版。
@@ -103,6 +104,7 @@ class DanmakuLayout {
     final bottomBusy = List<int>.filled(fixedRows, 0);
 
     final out = <DanmakuPlacement>[];
+    var maxDurationMs = 0;
     for (final c in comments) {
       if (c.text.trim().isEmpty) continue;
       final w = measure(c);
@@ -126,6 +128,7 @@ class DanmakuLayout {
             c.timeMs + (duration * w / (width + w)).round();
         if (enterMs < c.timeMs) continue;
         scrollFree[lane] = enterMs;
+        if (duration > maxDurationMs) maxDurationMs = duration;
         out.add(DanmakuPlacement(
           comment: c,
           zone: zone,
@@ -139,6 +142,7 @@ class DanmakuLayout {
         final lane = _freeLane(busy, c.timeMs);
         if (lane == null) continue;
         busy[lane] = c.timeMs + fixedMs;
+        if (fixedMs > maxDurationMs) maxDurationMs = fixedMs;
         out.add(DanmakuPlacement(
           comment: c,
           zone: zone,
@@ -157,6 +161,7 @@ class DanmakuLayout {
       topInset: topInset,
       bottomInset: bottomInset,
       placements: out,
+      maxDurationMs: maxDurationMs,
     );
   }
 
@@ -167,14 +172,48 @@ class DanmakuLayout {
   final double bottomInset;
   final List<DanmakuPlacement> placements;
 
+  /// 最长一条弹幕的在屏时长。每帧取 active 时用它把回看范围限制在
+  /// 「从现在往回一个最长时长」内，弹幕上万条也不用从头扫。
+  final int maxDurationMs;
+
   bool get isEmpty => placements.isEmpty;
 
-  /// 当前时刻应该画出来的弹幕。
+  /// 当前时刻应该画出来的弹幕，按开始时间排序。
+  ///
+  /// 二分定位到 `startMs <= positionMs` 的最后一条，再只回看最多
+  /// [maxDurationMs] 的窗口——原来的实现每帧从头遍历整张表，几千条弹幕时
+  /// 光过滤就能吃掉不少帧时间。
   List<DanmakuPlacement> activeAt(int positionMs) {
     if (placements.isEmpty) return const [];
+    var lo = 0;
+    var hi = placements.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (placements[mid].startMs <= positionMs) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo == 0) return const [];
+    final earliest = maxDurationMs > 0 ? positionMs - maxDurationMs : null;
+    var from = 0;
+    if (earliest != null) {
+      var low = 0;
+      var high = lo;
+      while (low < high) {
+        final mid = (low + high) >> 1;
+        if (placements[mid].startMs < earliest) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      from = low;
+    }
     final out = <DanmakuPlacement>[];
-    for (final p in placements) {
-      if (p.startMs > positionMs) break; // 已按开始时间排序
+    for (var i = from; i < lo; i++) {
+      final p = placements[i];
       if (positionMs < p.endMs) out.add(p);
     }
     return out;

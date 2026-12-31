@@ -211,5 +211,45 @@ void main() {
       expect(layout2.xOf(fixed, 1000), 450);
       expect(layout2.xOf(fixed, 3000), 450);
     });
+
+    test('topInset pushes lanes below the player top bar', () {
+      final layout = DanmakuLayout.assign(
+        [
+          _c(1, '滚'),
+          _c(1, '顶', mode: DanmakuComment.top),
+          _c(1, '底', mode: DanmakuComment.bottom),
+        ],
+        width: 1000,
+        height: 600,
+        measure: _w,
+        topInset: 70,
+      );
+      for (final p in layout.placements) {
+        if (p.zone == DanmakuZone.bottom) continue;
+        expect(layout.yOf(p), greaterThanOrEqualTo(70));
+      }
+    });
+
+    test('activeAt keeps order and filters by max duration with many rows', () {
+      final comments = [for (var i = 0; i < 300; i++) _c(i, 'c$i')];
+      final layout = DanmakuLayout.assign(
+        comments,
+        width: 1000,
+        height: 600,
+        measure: _w,
+        scrollDurationMs: 4000,
+      );
+      expect(layout.maxDurationMs, 4000);
+      final active = layout.activeAt(150000);
+      expect(active, isNotEmpty);
+      for (final p in active) {
+        expect(p.startMs <= 150000 && 150000 < p.endMs, isTrue);
+      }
+      for (var i = 1; i < active.length; i++) {
+        expect(active[i].startMs, greaterThanOrEqualTo(active[i - 1].startMs));
+      }
+      expect(layout.activeAt(1000).map((p) => p.comment.text), contains('c1'));
+      expect(layout.activeAt(999999), isEmpty);
+    });
   });
 }

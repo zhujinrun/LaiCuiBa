@@ -16,8 +16,10 @@ FontWeight danmakuFontWeightFor(int level) => level <= 0
 /// 播放页只把「当前进度」和「在不在播」丢进来，层内部用 [Ticker] 把两次进度
 /// 事件之间的时间补齐——否则弹幕会随着进度流（约每 200ms 一次）一卡一卡地跳。
 ///
-/// 排版（哪条在哪条轨道）只在「画布尺寸变了 / 弹幕表变了」时算一次，每帧只做
-/// 一次 `activeAt` 过滤 + 画字；`IgnorePointer` 保证点击仍然落到播放页的手势层。
+/// 排版（哪条在哪条轨道）和整屏弹幕的文字排版都缓存在 State 里，跨帧复用：
+/// 每帧重建的 [CustomPainter] 不能自己持有缓存，否则每帧都会把整张弹幕表重排
+/// 一遍、把屏上每条弹幕重新 layout 两次，几千条弹幕时直接卡成幻灯片。
+/// `IgnorePointer` 保证点击仍然落到播放页的手势层。
 class DanmakuLayer extends StatefulWidget {
   const DanmakuLayer({
     super.key,
@@ -32,6 +34,7 @@ class DanmakuLayer extends StatefulWidget {
     this.strokeWidth = 2.4,
     this.displayArea = 1.0,
     this.scrollDurationMs,
+    this.topInset = 12,
   });
 
   final List<DanmakuComment> comments;
@@ -56,6 +59,9 @@ class DanmakuLayer extends StatefulWidget {
   /// 一条滚动弹幕穿过屏幕的时长；空则用速度常数（老行为）。
   final int? scrollDurationMs;
 
+  /// 弹幕区上沿留出的空白（含状态栏与顶栏），避免压住返回按钮和标题拖动区。
+  final double topInset;
+
   @override
   State<DanmakuLayer> createState() => _DanmakuLayerState();
 }
@@ -70,6 +76,9 @@ class _DanmakuLayerState extends State<DanmakuLayer>
 
   /// 当前该画到哪一毫秒。画布只监听这个值，播放页的重建不会带着整页重绘。
   final ValueNotifier<int> _now = ValueNotifier<int>(0);
+
+  /// 跨帧保留排版与文字缓存；每帧新建的 painter 共用这一份。
+  final _DanmakuPaintCache _cache = _DanmakuPaintCache();
 
   int _baseMs = 0;
 
@@ -120,6 +129,7 @@ class _DanmakuLayerState extends State<DanmakuLayer>
   void dispose() {
     _ticker.dispose();
     _now.dispose();
+    _cache.dispose();
     super.dispose();
   }
 
@@ -127,30 +137,187 @@ class _DanmakuLayerState extends State<DanmakuLayer>
   Widget build(BuildContext context) {
     if (widget.comments.isEmpty) return const SizedBox.shrink();
     return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: _now,
-        builder: (context, _) => CustomPaint(
-          painter: _DanmakuPainter(
-            comments: widget.comments,
-            positionMs: _now.value,
-            blockTop: widget.blockTop,
-            blockBottom: widget.blockBottom,
-            fontSize: widget.fontSize,
-            opacity: widget.opacity,
-            fontWeight: widget.fontWeight,
-            strokeWidth: widget.strokeWidth,
-            displayArea: widget.displayArea,
-            scrollDurationMs: widget.scrollDurationMs,
-          ),
+      // RepaintBoundary 把弹幕每帧的重绘和视频/控制条隔开，只重绘这一层。
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _now,
           child: const SizedBox.expand(),
+          builder: (context, child) => CustomPaint(
+            painter: _DanmakuPainter(
+              cache: _cache,
+              comments: widget.comments,
+              positionMs: _now.value,
+              blockTop: widget.blockTop,
+              blockBottom: widget.blockBottom,
+              fontSize: widget.fontSize,
+              opacity: widget.opacity,
+              fontWeight: widget.fontWeight,
+              strokeWidth: widget.strokeWidth,
+              displayArea: widget.displayArea,
+              scrollDurationMs: widget.scrollDurationMs,
+              topInset: widget.topInset,
+            ),
+            child: child,
+          ),
         ),
       ),
     );
   }
 }
 
+/// 弹幕绘制缓存，活在 [DanmakuLayer] 的 State 里。
+///
+/// 布局只随「尺寸 / 弹幕表 / 屏蔽开关 / 区域 / 滚动时长 / 顶距 / 字号」失效；
+/// 文字排版只缓存当前在屏的弹幕，离屏即释放，内存不随全片弹幕数增长。
+class _DanmakuPaintCache {
+  DanmakuLayout? _layout;
+  Size _layoutSize = Size.zero;
+  int _layoutCount = -1;
+  bool _layoutTop = false;
+  bool _layoutBottom = false;
+  double _layoutArea = 1.0;
+  int? _layoutScrollMs;
+  double _layoutTopInset = 12;
+
+  double _fontSize = 0;
+  FontWeight _fontWeight = FontWeight.w400;
+  double _strokeWidth = 0;
+  double _opacity = 0;
+
+  final Map<DanmakuPlacement, _DanmakuText> _texts = {};
+
+  DanmakuLayout ensureLayout({
+    required Size size,
+    required List<DanmakuComment> comments,
+    required bool blockTop,
+    required bool blockBottom,
+    required double displayArea,
+    required int? scrollDurationMs,
+    required double topInset,
+    required double fontSize,
+    required double Function(DanmakuComment) measure,
+  }) {
+    final cached = _layout;
+    if (cached != null &&
+        _layoutSize == size &&
+        _layoutCount == comments.length &&
+        _layoutTop == blockTop &&
+        _layoutBottom == blockBottom &&
+        _layoutArea == displayArea &&
+        _layoutScrollMs == scrollDurationMs &&
+        _layoutTopInset == topInset) {
+      return cached;
+    }
+    final layout = DanmakuLayout.assign(
+      comments,
+      width: size.width,
+      height: size.height,
+      laneHeight: fontSize + 10,
+      measure: measure,
+      blockTop: blockTop,
+      blockBottom: blockBottom,
+      areaFraction: displayArea,
+      scrollDurationMs: scrollDurationMs,
+      topInset: topInset,
+    );
+    _layout = layout;
+    _layoutSize = size;
+    _layoutCount = comments.length;
+    _layoutTop = blockTop;
+    _layoutBottom = blockBottom;
+    _layoutArea = displayArea;
+    _layoutScrollMs = scrollDurationMs;
+    _layoutTopInset = topInset;
+    _clearTexts();
+    return layout;
+  }
+
+  _DanmakuText textFor(
+    DanmakuPlacement placement, {
+    required double fontSize,
+    required FontWeight fontWeight,
+    required double strokeWidth,
+    required double opacity,
+  }) {
+    if (_fontSize != fontSize ||
+        _fontWeight != fontWeight ||
+        _strokeWidth != strokeWidth ||
+        _opacity != opacity) {
+      _clearTexts();
+      _fontSize = fontSize;
+      _fontWeight = fontWeight;
+      _strokeWidth = strokeWidth;
+      _opacity = opacity;
+    }
+    final cached = _texts[placement];
+    if (cached != null) return cached;
+
+    final style = TextStyle(
+      fontSize: fontSize,
+      height: 1.1,
+      fontWeight: fontWeight,
+    );
+    final stroke = TextPainter(
+      text: TextSpan(
+        text: placement.comment.text,
+        style: style.copyWith(
+          foreground: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = strokeWidth
+            ..color = const Color(0xCC000000),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final color = Color(0xFF000000 | placement.comment.color)
+        .withValues(alpha: opacity.clamp(0.0, 1.0));
+    final fill = TextPainter(
+      text: TextSpan(text: placement.comment.text, style: style.copyWith(color: color)),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final text = _DanmakuText(stroke, fill);
+    _texts[placement] = text;
+    return text;
+  }
+
+  /// 只保留这一帧还在屏上的弹幕文字，离屏的释放掉。
+  void retainOnly(List<DanmakuPlacement> active) {
+    if (_texts.isEmpty) return;
+    final keep = Set<DanmakuPlacement>.identity()..addAll(active);
+    _texts.removeWhere((key, value) {
+      if (keep.contains(key)) return false;
+      value.dispose();
+      return true;
+    });
+  }
+
+  void _clearTexts() {
+    for (final text in _texts.values) {
+      text.dispose();
+    }
+    _texts.clear();
+  }
+
+  void dispose() => _clearTexts();
+}
+
+class _DanmakuText {
+  _DanmakuText(this.stroke, this.fill);
+
+  final TextPainter stroke;
+  final TextPainter fill;
+
+  void dispose() {
+    stroke.dispose();
+    fill.dispose();
+  }
+}
+
 class _DanmakuPainter extends CustomPainter {
   _DanmakuPainter({
+    required this.cache,
     required this.comments,
     required this.positionMs,
     required this.blockTop,
@@ -161,8 +328,10 @@ class _DanmakuPainter extends CustomPainter {
     required this.strokeWidth,
     required this.displayArea,
     required this.scrollDurationMs,
+    required this.topInset,
   });
 
+  final _DanmakuPaintCache cache;
   final List<DanmakuComment> comments;
   final int positionMs;
   final bool blockTop;
@@ -173,48 +342,7 @@ class _DanmakuPainter extends CustomPainter {
   final double strokeWidth;
   final double displayArea;
   final int? scrollDurationMs;
-
-  /// 排版结果按「尺寸 + 弹幕表 + 屏蔽开关 + 区域/滚动时长」缓存。每帧重排上千条
-  /// 会掉帧，而这些在一次播放里基本不变。
-  DanmakuLayout? _layout;
-  Size _layoutSize = Size.zero;
-  int _layoutCount = -1;
-  bool _layoutTop = false;
-  bool _layoutBottom = false;
-  double _layoutArea = 1.0;
-  int? _layoutScrollMs;
-
-  DanmakuLayout _ensureLayout(Size size) {
-    final cached = _layout;
-    if (cached != null &&
-        _layoutSize == size &&
-        _layoutCount == comments.length &&
-        _layoutTop == blockTop &&
-        _layoutBottom == blockBottom &&
-        _layoutArea == displayArea &&
-        _layoutScrollMs == scrollDurationMs) {
-      return cached;
-    }
-    final layout = DanmakuLayout.assign(
-      comments,
-      width: size.width,
-      height: size.height,
-      laneHeight: fontSize + 10,
-      measure: _measure,
-      blockTop: blockTop,
-      blockBottom: blockBottom,
-      areaFraction: displayArea,
-      scrollDurationMs: scrollDurationMs,
-    );
-    _layout = layout;
-    _layoutSize = size;
-    _layoutCount = comments.length;
-    _layoutTop = blockTop;
-    _layoutBottom = blockBottom;
-    _layoutArea = displayArea;
-    _layoutScrollMs = scrollDurationMs;
-    return layout;
-  }
+  final double topInset;
 
   /// 用真实排版宽度，而不是「字数 × 字号」估——中英混排时估算能差 40%。
   double _measure(DanmakuComment c) {
@@ -234,47 +362,43 @@ class _DanmakuPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final layout = _ensureLayout(size);
-    if (layout.isEmpty) return;
+    final layout = cache.ensureLayout(
+      size: size,
+      comments: comments,
+      blockTop: blockTop,
+      blockBottom: blockBottom,
+      displayArea: displayArea,
+      scrollDurationMs: scrollDurationMs,
+      topInset: topInset,
+      fontSize: fontSize,
+      measure: _measure,
+    );
+    if (layout.isEmpty) {
+      cache.retainOnly(const []);
+      return;
+    }
     final active = layout.activeAt(positionMs);
-    if (active.isEmpty) return;
+    if (active.isEmpty) {
+      cache.retainOnly(const []);
+      return;
+    }
+    cache.retainOnly(active);
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
 
     for (final p in active) {
-      final x = layout.xOf(p, positionMs);
-      final y = layout.yOf(p);
-      final style = TextStyle(
+      final text = cache.textFor(
+        p,
         fontSize: fontSize,
-        height: 1.1,
         fontWeight: fontWeight,
+        strokeWidth: strokeWidth,
+        opacity: opacity,
       );
-      final painter = TextPainter(
-        text: TextSpan(
-          text: p.comment.text,
-          style: style.copyWith(
-            foreground: Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = strokeWidth
-              ..color = const Color(0xCC000000),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-      painter.paint(canvas, Offset(x, y - painter.height / 2 + layout.laneHeight / 2));
-
-      final color = Color(0xFF000000 | p.comment.color)
-          .withValues(alpha: opacity.clamp(0.0, 1.0));
-      final body = TextPainter(
-        text: TextSpan(text: p.comment.text, style: style.copyWith(color: color)),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-      body.paint(canvas, Offset(x, y - body.height / 2 + layout.laneHeight / 2));
-      body.dispose();
-      painter.dispose();
+      final x = layout.xOf(p, positionMs);
+      final y = layout.yOf(p) - text.fill.height / 2 + layout.laneHeight / 2;
+      text.stroke.paint(canvas, Offset(x, y));
+      text.fill.paint(canvas, Offset(x, y));
     }
     canvas.restore();
   }
@@ -282,7 +406,7 @@ class _DanmakuPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DanmakuPainter old) =>
       old.positionMs != positionMs ||
-      old.comments.length != comments.length ||
+      old.comments != comments ||
       old.blockTop != blockTop ||
       old.blockBottom != blockBottom ||
       old.fontSize != fontSize ||
@@ -290,5 +414,6 @@ class _DanmakuPainter extends CustomPainter {
       old.fontWeight != fontWeight ||
       old.strokeWidth != strokeWidth ||
       old.displayArea != displayArea ||
-      old.scrollDurationMs != scrollDurationMs;
+      old.scrollDurationMs != scrollDurationMs ||
+      old.topInset != topInset;
 }
