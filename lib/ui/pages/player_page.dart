@@ -2689,19 +2689,22 @@ class PlayerTopBar extends StatelessWidget {
       Widget? button;
       switch (id) {
         case 'kernel':
-          button = ClickGestureDetector(
-            key: const ValueKey('player-kernel'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onKernel,
-            child: const Text(
-              'MPV',
-              style: TextStyle(
-                fontSize: LcbType.caption,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-                shadows: [
-                  Shadow(color: Color(0x99000000), blurRadius: 4),
-                ],
+          button = Tooltip(
+            message: '播放内核：点击切换',
+            child: ClickGestureDetector(
+              key: const ValueKey('player-kernel'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onKernel,
+              child: const Text(
+                'MPV',
+                style: TextStyle(
+                  fontSize: LcbType.caption,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  shadows: [
+                    Shadow(color: Color(0x99000000), blurRadius: 4),
+                  ],
+                ),
               ),
             ),
           );
@@ -3023,16 +3026,19 @@ class _BackArrowState extends State<_BackArrow> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: ClickGestureDetector(
-        onTap: widget.onTap,
-        child: Icon(
-          Icons.arrow_back,
-          size: 24,
-          color: _hover ? Colors.white : const Color(0xFFE8E8EC),
+    return Tooltip(
+      message: '返回',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: ClickGestureDetector(
+          onTap: widget.onTap,
+          child: Icon(
+            Icons.arrow_back,
+            size: 24,
+            color: _hover ? Colors.white : const Color(0xFFE8E8EC),
+          ),
         ),
       ),
     );

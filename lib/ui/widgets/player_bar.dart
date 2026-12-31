@@ -46,6 +46,11 @@ Widget _barGap(double width) {
   );
 }
 
+/// 底栏按钮的鼠标悬浮提示：图标模式下只剩图标，靠这层文字说明它是干什么的。
+/// 行为与顶栏 `_TopIcon` 的 Tooltip 保持一致。
+Widget _barTooltip(String message, Widget child) =>
+    Tooltip(message: message, child: child);
+
 /// 底栏统一间距：桌面 8、手机紧凑 4。左播放控制组、右侧功能键与音量控件
 /// 两侧都用同一个值，不再按位置各写各的（原先混用 2、4、6、10、14）。
 double _barSpacing(bool phone) => phone ? 4 : 8;
@@ -346,6 +351,7 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-prev'),
                                   icon: Icons.skip_previous,
+                                  tooltip: '上一集',
                                   onTap: onPrev,
                                   compact: phone,
                                 ),
@@ -355,6 +361,7 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-back-10'),
                                   icon: Icons.replay_10,
+                                  tooltip: '快退 10 秒',
                                   onTap: onBack10,
                                   compact: phone,
                                 ),
@@ -363,6 +370,7 @@ class PlayerBar extends StatelessWidget {
                               _RoundButton(
                                 key: const ValueKey('player-play-pause'),
                                 icon: playing ? Icons.pause : Icons.play_arrow,
+                                tooltip: playing ? '暂停' : '播放',
                                 onTap: onTogglePlay,
                                 compact: phone,
                               ),
@@ -371,6 +379,7 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-forward-10'),
                                   icon: Icons.forward_10,
+                                  tooltip: '快进 10 秒',
                                   onTap: onForward10,
                                   compact: phone,
                                 ),
@@ -380,6 +389,7 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-next'),
                                   icon: Icons.skip_next,
+                                  tooltip: '下一集',
                                   onTap: onNext,
                                   compact: phone,
                                 ),
@@ -797,22 +807,25 @@ class _RateButtonState extends State<_RateButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: OverlayPortal.overlayChildLayoutBuilder(
-        controller: _portal,
-        overlayChildBuilder: _buildPopup,
-        child: ClickGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
-          child: _BarButtonFace(
-            label: widget.label,
-            icon: widget.icon,
-            active: widget.active || _portal.isShowing,
-            iconMode: widget.iconMode,
-            hover: _hover || _portal.isShowing,
+    return _barTooltip(
+      widget.label,
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: OverlayPortal.overlayChildLayoutBuilder(
+          controller: _portal,
+          overlayChildBuilder: _buildPopup,
+          child: ClickGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggle,
+            child: _BarButtonFace(
+              label: widget.label,
+              icon: widget.icon,
+              active: widget.active || _portal.isShowing,
+              iconMode: widget.iconMode,
+              hover: _hover || _portal.isShowing,
+            ),
           ),
         ),
       ),
@@ -1068,11 +1081,15 @@ class _RoundButton extends StatefulWidget {
   const _RoundButton({
     super.key,
     required this.icon,
+    required this.tooltip,
     this.onTap,
     this.compact = false,
   });
 
   final IconData icon;
+
+  /// 鼠标悬停时的文字提示（图标模式下按钮本身没有文字）。
+  final String tooltip;
   final VoidCallback? onTap;
   final bool compact;
 
@@ -1085,29 +1102,32 @@ class _RoundButtonState extends State<_RoundButton> {
 
   @override
   Widget build(BuildContext context) {
-    return _barBounds(
-      MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: ClickGestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            width: widget.compact ? 28 : 32,
-            height: widget.compact ? 28 : 32,
-            decoration: BoxDecoration(
-              color: _hover ? const Color(0x33FFFFFF) : Colors.transparent,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              widget.icon,
-              size: widget.compact ? 18 : 20,
-              color: Colors.white,
+    return _barTooltip(
+      widget.tooltip,
+      _barBounds(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: ClickGestureDetector(
+            onTap: widget.onTap,
+            child: Container(
+              width: widget.compact ? 28 : 32,
+              height: widget.compact ? 28 : 32,
+              decoration: BoxDecoration(
+                color: _hover ? const Color(0x33FFFFFF) : Colors.transparent,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                widget.icon,
+                size: widget.compact ? 18 : 20,
+                color: Colors.white,
+              ),
             ),
           ),
         ),
+        const Color(0xFF40C4FF),
       ),
-      const Color(0xFF40C4FF),
     );
   }
 }
@@ -1183,19 +1203,22 @@ class _BarButtonState extends State<_BarButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: ClickGestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: _BarButtonFace(
-          label: widget.label,
-          icon: widget.icon,
-          active: widget.active,
-          iconMode: widget.iconMode,
-          hover: _hover,
+    return _barTooltip(
+      widget.label,
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: ClickGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: _BarButtonFace(
+            label: widget.label,
+            icon: widget.icon,
+            active: widget.active,
+            iconMode: widget.iconMode,
+            hover: _hover,
+          ),
         ),
       ),
     );
@@ -1293,22 +1316,25 @@ class _VolumeButtonState extends State<_VolumeButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: OverlayPortal.overlayChildLayoutBuilder(
-        controller: _portal,
-        overlayChildBuilder: _buildPopup,
-        child: ClickGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
-          child: _BarButtonFace(
-            label: '音量',
-            icon: widget.icon,
-            active: false,
-            iconMode: true,
-            hover: _hover || _portal.isShowing,
+    return _barTooltip(
+      '音量',
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: OverlayPortal.overlayChildLayoutBuilder(
+          controller: _portal,
+          overlayChildBuilder: _buildPopup,
+          child: ClickGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggle,
+            child: _BarButtonFace(
+              label: '音量',
+              icon: widget.icon,
+              active: false,
+              iconMode: true,
+              hover: _hover || _portal.isShowing,
+            ),
           ),
         ),
       ),

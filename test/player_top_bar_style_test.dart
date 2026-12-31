@@ -80,6 +80,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('图标模式下顶栏每颗按钮悬停都有文字提示', (tester) async {
+    await _wide(tester);
+    await tester.pumpWidget(_wrap(_topBar(iconMode: true)));
+    for (final tip in [
+      '返回',
+      '播放内核：点击切换',
+      '硬解已开，点击关闭',
+      '片头：把当前点设为片头结束',
+      '自动跳过片头片尾',
+      '片尾：把当前剩余设为片尾长度',
+      '评论',
+      'AI 播放诊断',
+    ]) {
+      expect(find.byTooltip(tip), findsOneWidget, reason: '顶栏缺悬停提示「$tip」');
+    }
+
+    // 硬解关掉后提示也跟着改为“已关，点击开启”，不是写死一句。
+    await tester.pumpWidget(_wrap(_topBar(iconMode: true, hardware: false)));
+    expect(find.byTooltip('硬解已关，点击开启'), findsOneWidget);
+    expect(find.byTooltip('硬解已开，点击关闭'), findsNothing);
+  });
+
   testWidgets('顶栏按钮默认顺序不随样式切换改变', (tester) async {
     await _wide(tester);
     const order = [

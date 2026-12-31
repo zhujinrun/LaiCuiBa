@@ -154,6 +154,46 @@ void main() {
     expect(active.style?.color, isNot(muted.style?.color));
   });
 
+  testWidgets('图标模式下底栏控制键与功能键悬停都有文字提示', (tester) async {
+    await _wide(tester);
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          iconMode: true,
+          onPrev: () {},
+          onNext: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final tip in [
+      // 左侧播放控制
+      '上一集',
+      '快退 10 秒',
+      '暂停',
+      '快进 10 秒',
+      '下一集',
+      // 右侧功能键
+      '倍速',
+      '字幕',
+      '弹幕',
+      '比例',
+      '画面',
+      '信息',
+      '投屏',
+      '选集',
+      '画中画',
+      '音量',
+      '全屏',
+    ]) {
+      expect(find.byTooltip(tip), findsOneWidget, reason: '底栏缺悬停提示「$tip」');
+    }
+    // 文字模式同样挂着提示，能力不随按钮样式丢失。
+    await tester.pumpWidget(_wrap(_bar(onPrev: () {}, onNext: () {})));
+    expect(find.byTooltip('上一集'), findsOneWidget);
+    expect(find.byTooltip('倍速'), findsOneWidget);
+  });
+
   testWidgets('底栏按钮默认顺序不随样式切换改变', (tester) async {
     await _wide(tester);
     const order = [
