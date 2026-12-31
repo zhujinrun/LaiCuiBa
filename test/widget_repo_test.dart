@@ -92,6 +92,13 @@ class _FakeRuntime implements WidgetRuntimeApi {
   Future<void> applyProxy(WidgetProxy proxy) async {}
 
   @override
+  Future<Object?> invoke(
+    String scriptPath,
+    String functionName,
+    Map<String, dynamic> params,
+  ) async => null;
+
+  @override
   String get recentLog => '[组件] widget fixture page 1';
 
   @override

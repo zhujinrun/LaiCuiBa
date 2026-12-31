@@ -157,6 +157,15 @@ abstract class WidgetRuntimeApi {
   );
   Future<void> applyProxy(WidgetProxy proxy);
   Future<WidgetDetail?> detail(String scriptPath, String link);
+
+  /// 调用任意导出函数并原样返回结果（不要求返回数组）。
+  ///
+  /// 弹幕插件这类「返回对象」的组件用这个入口：[load] 只接受片单数组。
+  Future<Object?> invoke(
+    String scriptPath,
+    String functionName,
+    Map<String, dynamic> params,
+  );
   String get recentLog;
   Future<void> dispose();
 }
@@ -321,6 +330,26 @@ class WidgetRuntime implements WidgetRuntimeApi {
     final detail = decoded['detail'];
     if (detail is! Map) return null;
     return _detailOf(Map<String, dynamic>.from(detail));
+  }
+
+  @override
+  Future<Object?> invoke(
+    String scriptPath,
+    String functionName,
+    Map<String, dynamic> params,
+  ) async {
+    await _ensure();
+    await _syncProxy();
+    final raw = await _host.call(
+      key: '',
+      path: scriptPath,
+      method: 'invoke',
+      args: [scriptPath, functionName, params],
+      ext: '${callTimeout.inSeconds}',
+    );
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return null;
+    return decoded['data'];
   }
 
   @override

@@ -1645,7 +1645,10 @@ class AppStore extends ChangeNotifier
   // -------------------------------------------------------------------------
 
   /// 弹幕源与缓存。整个应用共用一个实例，同一部剧换集时能命中它的缓存。
-  final DanmakuService danmaku = DanmakuService();
+  ///
+  /// 本机 JS 弹幕插件通过组件运行环境执行；`widgets` 在启动后才挂上，
+  /// 所以用闭包延迟读取，不能在构造时把当前值捕获死。
+  late final DanmakuService danmaku = DanmakuService(widgets: () => widgets);
 
   /// 弹幕源表，内置源永远排第一。
   ///
@@ -1696,6 +1699,27 @@ class AppStore extends ChangeNotifier
       for (final s in danmakuSources)
         if (s.id != id) s.toJson(),
     ];
+    await updateSettings(_settings.copyWith(danmakuSources: next));
+    danmaku.clearCache();
+  }
+
+  /// 测速后按给定顺序重排弹幕源；内置源始终排第一。
+  Future<void> reorderDanmakuSources(List<DanmakuSource> ordered) async {
+    final byId = {for (final s in danmakuSources) s.id: s};
+    final next = <Map<String, Object?>>[];
+    final added = <String>{};
+    final builtin = byId[DanmakuSource.builtin.id];
+    if (builtin != null) {
+      next.add(builtin.toJson());
+      added.add(builtin.id);
+    }
+    for (final s in ordered) {
+      final known = byId[s.id];
+      if (known != null && added.add(s.id)) next.add(known.toJson());
+    }
+    for (final s in danmakuSources) {
+      if (added.add(s.id)) next.add(s.toJson());
+    }
     await updateSettings(_settings.copyWith(danmakuSources: next));
     danmaku.clearCache();
   }

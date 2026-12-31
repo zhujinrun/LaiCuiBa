@@ -181,6 +181,45 @@ void main() {
       );
       expect(fake.requests.length, greaterThan(before));
     });
+
+    test('self-hosted sources get a longer timeout than the official API', () {
+      expect(
+        danmakuTimeoutFor(DanmakuSource.builtin),
+        const Duration(seconds: 10),
+      );
+      const selfHosted = DanmakuSource(
+        id: 'douer',
+        name: '豆儿弹幕',
+        baseUrl: 'http://127.0.0.1:9321/douer',
+      );
+      // 本机 LogVar 首次按片名检索实测 20 秒上下，10 秒会把第一次固定判成超时。
+      expect(danmakuTimeoutFor(selfHosted), const Duration(seconds: 30));
+    });
+
+    test('askableDanmakuSources skips disabled and credential-less official ones',
+        () {
+      const custom = DanmakuSource(
+        id: 'c',
+        name: '自建',
+        baseUrl: 'https://dm.example.com',
+      );
+      expect(askableDanmakuSources(const [DanmakuSource.builtin]), isEmpty);
+      expect(
+        askableDanmakuSources([DanmakuSource.builtin, custom]).single.id,
+        'c',
+      );
+      expect(askableDanmakuSources([custom.copyWith(enabled: false)]), isEmpty);
+      const withKey = DanmakuSource(
+        id: 'dandanplay',
+        name: '弹弹play',
+        appId: 'a',
+        appSecret: 'b',
+      );
+      expect(
+        askableDanmakuSources(const [withKey]).single.id,
+        'dandanplay',
+      );
+    });
   });
 
   group('DanmakuSource.parse helpers', () {

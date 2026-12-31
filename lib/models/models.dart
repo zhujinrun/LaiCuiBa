@@ -2399,6 +2399,8 @@ List<Map<String, Object?>> _readDanmakuSources(Object? raw) {
     final id = '${item['id'] ?? ''}'.trim();
     final name = '${item['name'] ?? ''}'.trim();
     if (id.isEmpty || name.isEmpty) continue;
+    final pluginPath = '${item['pluginPath'] ?? ''}'.trim();
+    final pluginVersion = '${item['pluginVersion'] ?? ''}'.trim();
     out.add({
       'id': id,
       'name': name,
@@ -2406,6 +2408,10 @@ List<Map<String, Object?>> _readDanmakuSources(Object? raw) {
       'appId': '${item['appId'] ?? ''}',
       'appSecret': '${item['appSecret'] ?? ''}',
       'enabled': item['enabled'] != false,
+      // 本机插件的信息必须跟着设置一起落盘，否则重启后插件源会退化成
+      // 一个指向安装地址的普通 HTTP 源，播放时既跑不起来也认不出是插件。
+      if (pluginPath.isNotEmpty) 'pluginPath': pluginPath,
+      if (pluginVersion.isNotEmpty) 'pluginVersion': pluginVersion,
     });
   }
   return out;

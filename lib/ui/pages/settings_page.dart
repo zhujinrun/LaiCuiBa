@@ -38,6 +38,9 @@ import '../../services/credential_backup.dart'
     show CredentialBackup, CredentialDecryptException;
 import '../../services/custom_fonts.dart';
 import '../../services/danmaku/danmaku_api.dart';
+import '../../services/danmaku/danmaku_plugin.dart'
+    show installDanmakuPluginFromFile, installDanmakuPluginFromUrl;
+import '../../services/danmaku/source_danmaku.dart' show danmakuTimeoutFor;
 import '../../services/data_locale.dart';
 import '../../services/github_mirrors.dart';
 import '../../services/history_sync.dart' show HistorySyncStatus;
@@ -214,6 +217,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 「组件」页的局部状态：搜索框默认收起，点页头放大镜才展开。
   bool _widgetSearching = false;
+
+  /// 「弹幕源」测速：进行中标记与每个源的最近一次结果（只存在于本页生命周期）。
+  bool _danmakuSpeeding = false;
+  final Map<String, _DanmakuSpeedResult> _danmakuSpeedResults = {};
   final TextEditingController _widgetQuery = TextEditingController();
   final FocusNode _widgetSearchFocus = FocusNode();
 
@@ -582,7 +589,8 @@ class _SettingsPageState extends State<SettingsPage> {
         action: _openLocalFolder,
       );
     } else if (sub == '弹幕源') {
-      // 1.1.9 页头「+」直接进三选一，和空态里的「添加弹幕源」同一入口。
+      // 原版页头：标题旁「测速」+ 右侧「+」；「+」直接进三选一。
+      header.setInlineAction(label: '测速', action: _runDanmakuSpeedTest);
       header.setExtraAction(
         icon: CupertinoIcons.plus,
         action: _addDanmakuSource,
@@ -655,6 +663,7 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
       if (parent == '弹幕源') {
+        header.setInlineAction(label: '测速', action: _runDanmakuSpeedTest);
         header.setExtraAction(
           icon: CupertinoIcons.plus,
           action: _addDanmakuSource,
@@ -3508,8 +3517,7 @@ class _SettingsPageState extends State<SettingsPage> {
   ];
 
   /// 1.1.9「弹幕源」子页：没有可用源时只给空态和添加入口，不摆一张内置
-  /// 假源；配置过以后才列「已配置」。未填凭据的内置弹弹play 对官方接口
-  /// 本来就发不出有效请求，所以这里按原版当作「还没有弹幕源」。
+  /// 假源；配置过以后直接列源卡片 + 说明，添加入口只在页头「+」。
   List<Widget> _danmakuSourceRows(AppStore store) {
     final configured = store.danmakuSources
         .where((s) => !s.isBuiltin || s.hasCredentials)
@@ -3518,44 +3526,172 @@ class _SettingsPageState extends State<SettingsPage> {
       return [_DanmakuSourceEmptyState(onAdd: _addDanmakuSource)];
     }
     return [
-      const _GroupLabel('已配置'),
       _Group(
         rows: [
           for (final s in configured)
             _Row(
-              icon: s.isBuiltin ? Icons.bolt : Icons.public,
-              color: s.isBuiltin ? LcbColors.sysOrange : LcbColors.sysBlue,
+              icon: Icons.chat,
+              color: LcbColors.sysBlue,
+              squareIcon: true,
               title: s.name,
-              subtitle: s.baseUrl,
-              value: !s.enabled ? '停用' : '已启用',
+              subtitle: _danmakuSpeedSubtitle(s),
+              subtitleMaxLines: 2,
+              minHeight: 84,
+              // 原版：点行进编辑，右侧开关直接启用/停用，长按删除（内置源删不掉）。
+              // 这里同时给出 onTap 与 onToggle，_Row 会让整行点击走 onTap、
+              // 只有点开关才切换，不会一点就误改启用状态。
               onTap: () => _editDanmakuSource(store, s),
+              toggle: true,
+              switchKey: Key('danmaku_source_switch_${s.id}'),
+              toggleValue: s.enabled,
+              onToggle: _danmakuSpeeding
+                  ? null
+                  : (v) => _setDanmakuSourceEnabled(store, s, v),
+              onLongPress: s.isBuiltin || _danmakuSpeeding
+                  ? null
+                  : () => _confirmDeleteDanmakuSource(store, s),
             ),
         ],
       ),
-      const SizedBox(height: 23),
-      _Group(
-        rows: [
-          _Row(
-            icon: CupertinoIcons.add,
-            color: LcbColors.sysGreen,
-            title: '添加弹幕源',
-            subtitle: '一个 dandanplay 兼容的服务地址',
-            onTap: _addDanmakuSource,
-          ),
-        ],
-      ),
-      const SizedBox(height: 23),
       const _Note(
-        '接口只用三个：`/api/v2/search/episodes` 按片名集数找、`/api/v2/match` '
-        '按文件名找、`/api/v2/comment/{id}` 取弹幕。所以任何实现了这三个接口的'
-        '自建服务都能填进来。',
-        topGap: 0,
+        '按从上到下的顺序依次匹配，匹配到即停止。长按可删除。右上角“测速”会用'
+        '《凡人修仙传》第 1 集模拟一次完整的弹幕获取（匹配 + 取整集弹幕），'
+        '按耗时从快到慢重新排序，失败的排到最后。',
       ),
     ];
   }
 
+  /// 弹幕源行第二行：没测过只显示地址（本机插件显示「本机插件 · 名称 版本」）；
+  /// 测过再跟一行「x.x 秒 · n 条弹幕」或测速失败，和原版一样保留第一行不顶掉。
+  String _danmakuSpeedSubtitle(DanmakuSource source) {
+    final version = source.pluginVersion.trim();
+    final label = source.isPlugin
+        ? '本机插件 · ${source.name}${version.isEmpty ? '' : ' $version'}'
+        : source.baseUrl;
+    if (_danmakuSpeeding && !_danmakuSpeedResults.containsKey(source.id)) {
+      return '$label\n测速中…';
+    }
+    final result = _danmakuSpeedResults[source.id];
+    if (result == null) return label;
+    if (!result.ok) return '$label\n测速失败';
+    final seconds = ((result.ms ?? 0) / 1000).toStringAsFixed(1);
+    return '$label\n$seconds 秒 · ${result.count} 条弹幕';
+  }
+
+  /// 行内开关：直接改这条源的 enabled，写回设置后清弹幕缓存。
+  Future<void> _setDanmakuSourceEnabled(
+    AppStore store,
+    DanmakuSource source,
+    bool enabled,
+  ) async {
+    await store.saveDanmakuSource(source.copyWith(enabled: enabled));
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// 原版「测速」：用《凡人修仙传》第 1 集跑一遍匹配 + 取整集弹幕，按耗时
+  /// 从快到慢重排源，失败的排最后。
+  Future<void> _runDanmakuSpeedTest() async {
+    if (_danmakuSpeeding) return;
+    final store = StoreScope.of(context);
+    final configured = store.danmakuSources
+        .where((s) => !s.isBuiltin || s.hasCredentials)
+        .toList();
+    if (configured.isEmpty) {
+      _toast('还没有可测速的弹幕源');
+      return;
+    }
+    setState(() {
+      _danmakuSpeeding = true;
+      _danmakuSpeedResults.clear();
+    });
+    store.danmaku.clearCache();
+    final results = <String, _DanmakuSpeedResult>{};
+    await Future.wait([
+      for (final source in configured)
+        () async {
+          final sw = Stopwatch()..start();
+          try {
+            if (source.isPlugin) {
+              final outcome = await store.danmaku.load(
+                title: '凡人修仙传',
+                episode: '第 1 集',
+                sources: [source.copyWith(enabled: true)],
+              );
+              if (!outcome.hasContent) {
+                throw DanmakuException(
+                  outcome.message.isEmpty ? '没有取到弹幕' : outcome.message,
+                );
+              }
+              sw.stop();
+              results[source.id] = _DanmakuSpeedResult(
+                ms: sw.elapsedMilliseconds,
+                count: outcome.episode!.count,
+              );
+              return;
+            }
+            final api = DanmakuApi(source, timeout: danmakuTimeoutFor(source));
+            try {
+              final matches = await api.searchEpisodes('凡人修仙传', '1');
+              if (matches.isEmpty) {
+                throw const DanmakuException('没有搜到《凡人修仙传》第 1 集');
+              }
+              final comments = await api.comments(matches.first.episodeId);
+              sw.stop();
+              results[source.id] = _DanmakuSpeedResult(
+                ms: sw.elapsedMilliseconds,
+                count: comments.length,
+              );
+            } finally {
+              api.close();
+            }
+          } catch (e) {
+            sw.stop();
+            results[source.id] = _DanmakuSpeedResult(
+              ms: sw.elapsedMilliseconds,
+              error: '$e',
+            );
+          }
+        }(),
+    ]);
+    if (!mounted) return;
+    final sorted = [...configured]..sort((a, b) {
+      final ra = results[a.id];
+      final rb = results[b.id];
+      final oa = (ra != null && ra.ok) ? (ra.ms ?? 1 << 29) : 1 << 30;
+      final ob = (rb != null && rb.ok) ? (rb.ms ?? 1 << 29) : 1 << 30;
+      return oa.compareTo(ob);
+    });
+    await store.reorderDanmakuSources(sorted);
+    if (!mounted) return;
+    final ok = results.values.where((r) => r.ok).length;
+    setState(() {
+      _danmakuSpeeding = false;
+      _danmakuSpeedResults.addAll(results);
+    });
+    _toast('测速完成，已按速度排序（$ok 个可用）');
+  }
+
+  Future<void> _confirmDeleteDanmakuSource(
+    AppStore store,
+    DanmakuSource source,
+  ) async {
+    final confirmed = await showLcbConfirmDialog(
+      context: context,
+      title: '删除弹幕源？',
+      message: '将从列表里删掉「${source.name}」，播放时不再向它匹配弹幕。',
+      confirmLabel: '删除',
+    );
+    if (confirmed != true || !mounted) return;
+    await store.removeDanmakuSource(source.id);
+    if (!mounted) return;
+    setState(() => _danmakuSpeedResults.remove(source.id));
+    _toast('已删除「${source.name}」');
+  }
+
   /// 空态按钮与页头「+」共用：先按原版三选一，再进对应的表单弹框。
   Future<void> _addDanmakuSource() async {
+    final store = StoreScope.of(context);
     final picked = await showLcbChoiceDialog<String>(
       context: context,
       title: '添加弹幕源',
@@ -3571,26 +3707,90 @@ class _SettingsPageState extends State<SettingsPage> {
     if (picked == 'logvar') {
       final source = await showLogVarSourceDialog(context: context);
       if (source == null || !mounted) return;
-      await StoreScope.of(context).saveDanmakuSource(source);
+      await store.saveDanmakuSource(source);
       _toast('已保存「${source.name}」');
       return;
     }
     if (picked == 'dandan') {
       final source = await showDandanSourceDialog(context: context);
       if (source == null || !mounted) return;
-      await StoreScope.of(context).saveDanmakuSource(source);
+      await store.saveDanmakuSource(source);
       _toast('已保存弹弹play 的设置');
       return;
     }
-    final action = await showDanmakuPluginDialog(context: context);
-    if (action == null || !mounted) return;
-    _toast(
-      action == DanmakuPluginAction.download ? '本机弹幕插件下载尚未接入' : '从文件导入弹幕插件尚未接入',
+    final request = await showDanmakuPluginDialog(context: context);
+    if (request == null || !mounted) return;
+    if (request.action == DanmakuPluginAction.download) {
+      await _installDanmakuPlugin(store, url: request.url);
+    } else {
+      await _installDanmakuPluginFromFile(store);
+    }
+  }
+
+  /// 本机弹幕插件：下载地址安装，或从本地 `.js` 文件导入。
+  Future<void> _installDanmakuPlugin(
+    AppStore store, {
+    String url = '',
+    String filePath = '',
+  }) async {
+    final runtime = store.widgets;
+    if (runtime == null) {
+      _toast('当前环境没有组件运行环境，本机弹幕插件不可用');
+      return;
+    }
+    _toast(url.isNotEmpty ? '正在下载弹幕插件…' : '正在导入弹幕插件…');
+    try {
+      final source = url.isNotEmpty
+          ? await installDanmakuPluginFromUrl(runtime, url)
+          : await installDanmakuPluginFromFile(runtime, filePath);
+      if (!mounted) return;
+      await store.saveDanmakuSource(source);
+      if (!mounted) return;
+      setState(() {});
+      _toast('已启用「${source.name}」');
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      await _showDanmakuPluginFailed(error.message);
+    } on Object catch (error) {
+      if (!mounted) return;
+      await _showDanmakuPluginFailed('安装弹幕插件失败：$error');
+    }
+  }
+
+  /// 安装失败必须让用户看见：下载可能要等十几秒，只靠一闪而过的 toast
+  /// 会被当成「点了没反应」，回列表也看不到新源。
+  Future<void> _showDanmakuPluginFailed(String message) => showLcbNoticeDialog(
+    context: context,
+    title: '弹幕插件安装失败',
+    message:
+        '$message\n\n可以换一个能打开的地址，或先用浏览器下载好 .js 文件，再点「从文件导入」。',
+  );
+
+  Future<void> _installDanmakuPluginFromFile(AppStore store) async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'JS 弹幕插件', extensions: ['js']),
+      ],
     );
+    if (file == null || !mounted) return;
+    await _installDanmakuPlugin(store, filePath: file.path);
   }
 
   /// 编辑已配置的源：官方域名走凭证表单，自建地址走 LogVar 地址表单。
   Future<void> _editDanmakuSource(AppStore store, DanmakuSource source) async {
+    if (source.isPlugin) {
+      final request = await showDanmakuPluginDialog(
+        context: context,
+        initialUrl: source.baseUrl.startsWith('http') ? source.baseUrl : '',
+      );
+      if (request == null || !mounted) return;
+      if (request.action == DanmakuPluginAction.download) {
+        await _installDanmakuPlugin(store, url: request.url);
+      } else {
+        await _installDanmakuPluginFromFile(store);
+      }
+      return;
+    }
     final isOfficial = source.baseUrl == DanmakuSource.officialBase;
     final updated = isOfficial
         ? await showDandanSourceDialog(context: context, source: source)
@@ -4888,6 +5088,7 @@ class _Row extends StatefulWidget {
     required this.title,
     this.subtitle,
     this.subtitleMaxLines = 1,
+    this.minHeight,
     this.value,
     this.valueListenable,
     this.valueResolver,
@@ -4897,6 +5098,7 @@ class _Row extends StatefulWidget {
     this.toggle,
     this.toggleValue,
     this.onToggle,
+    this.switchKey,
     this.enabled = true,
     this.onTap,
     this.onLongPress,
@@ -4914,6 +5116,12 @@ class _Row extends StatefulWidget {
   /// few lines before ellipsis; everything else keeps the original single-line
   /// layout. Values other than 1 also let the row grow past its fixed height.
   final int? subtitleMaxLines;
+
+  /// Minimum height for rows whose subtitle can wrap ([subtitleMaxLines] != 1).
+  /// Defaults to the original row height; the danmaku source page passes a
+  /// taller value because its card (address + speed result) reads too cramped
+  /// at the standard height.
+  final double? minHeight;
   final String? value;
 
   /// Optional live value: when [valueListenable] fires, the trailing text is
@@ -4931,7 +5139,9 @@ class _Row extends StatefulWidget {
   /// 可交互的尾部控件（真拖拽手柄），与 [trailingIcon]/chevron 互斥。
   final Widget? trailingWidget;
 
-  /// Non-null renders a switch instead of the chevron.
+  /// Non-null renders a switch instead of the chevron. Defaults to toggling on
+  /// a whole-row tap; when [onTap] is also given, the row tap goes to [onTap]
+  /// and only the switch itself flips the value.
   final bool? toggle;
 
   /// When non-null the switch is controlled: it shows this value and flips it
@@ -4940,6 +5150,10 @@ class _Row extends StatefulWidget {
 
   /// Callback for a controlled switch, receives the new (flipped) value.
   final ValueChanged<bool>? onToggle;
+
+  /// Optional key on the trailing switch; lets tests (and semantics tooling)
+  /// target the switch separately from the row when both are interactive.
+  final Key? switchKey;
 
   /// 依赖项未满足时禁用交互（不响应点击/长按），禁用样式只画在开关上，
   /// 行内文字和图标保持正常；开关值由调用方固定为关。
@@ -5010,7 +5224,9 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
   }
 
   void _handleTap() {
-    if (widget.toggle != null) {
+    // 既有开关行整行点击就是切换；同时提供 onTap 的行（弹幕源：点行进编辑）
+    // 则把切换收窄到右侧开关上，整行点击走 onTap。
+    if (widget.toggle != null && widget.onTap == null) {
       widget.onToggle?.call(!_isOn);
     } else {
       widget.onTap?.call();
@@ -5042,7 +5258,10 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
                 : null,
             constraints: widget.subtitleMaxLines == 1
                 ? null
-                : const BoxConstraints(minHeight: LcbMetrics.settingsRowHeight),
+                : BoxConstraints(
+                    minHeight:
+                        widget.minHeight ?? LcbMetrics.settingsRowHeight,
+                  ),
             padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
             decoration: BoxDecoration(
               color: _rowFill(),
@@ -5152,8 +5371,25 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
               ],
               if (widget.toggle != null)
                 Padding(
+                  key: widget.switchKey,
                   padding: const EdgeInsets.only(left: 12),
-                  child: _Switch(value: _isOn, enabled: widget.enabled),
+                  child: widget.onTap == null
+                      ? _Switch(value: _isOn, enabled: widget.enabled)
+                      // 整行点击已有别的用途（弹幕源点行进编辑），开关得自己
+                      // 接点击才能切换，否则一碰整行就跳去编辑了。
+                      : GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.enabled && widget.onToggle != null
+                              ? () => widget.onToggle!(!_isOn)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 6,
+                            ),
+                            child: _Switch(value: _isOn, enabled: widget.enabled),
+                          ),
+                        ),
                 ),
               // 可交互的尾部控件（真拖拽手柄），与 chevron 互斥。
               if (widget.trailingWidget != null)
@@ -5312,6 +5548,17 @@ String _formatRate(double rate) {
 /// know their show's intro is "about a minute and a half", and a slider would
 /// make an exact 90 hard to hit.
 /// 1.1.9「弹幕源」空态：图标 + 一句话 + 添加按钮，没有假的内置源列表。
+/// 一次弹幕源测速的结果：成功记耗时与弹幕条数，失败留原因。
+class _DanmakuSpeedResult {
+  const _DanmakuSpeedResult({this.ms, this.count, this.error});
+
+  final int? ms;
+  final int? count;
+  final String? error;
+
+  bool get ok => error == null && count != null;
+}
+
 class _DanmakuSourceEmptyState extends StatelessWidget {
   const _DanmakuSourceEmptyState({required this.onAdd});
 

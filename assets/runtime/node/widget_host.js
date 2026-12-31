@@ -446,6 +446,22 @@ async function callData(scriptPath, functionName, params) {
 }
 
 
+async function callInvoke(scriptPath, functionName, params) {
+  const entry = loadScript(scriptPath);
+  if (!FUNCTION_NAME.test(String(functionName || ''))) {
+    throw new Error('Data source function not found: ' + functionName);
+  }
+  let fn = entry.context;
+  for (const part of String(functionName).split('.')) {
+    fn = fn ? fn[part] : undefined;
+  }
+  if (typeof fn !== 'function') {
+    throw new Error('Data source function not found: ' + functionName);
+  }
+  const answer = await fn.call(entry.context, params || {});
+  return { data: answer === undefined ? null : answer, logs: logs.slice(-40) };
+}
+
 function urlOf(item, fallbacks) {
   for (const key of ['videoUrl'].concat(fallbacks || [])) {
     if (item && item[key]) return String(item[key]);
@@ -549,6 +565,8 @@ readline.createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line
         result = JSON.stringify(metadata(args[0]));
       } else if (request.method === 'data') {
         result = JSON.stringify(await callData(args[0], args[1], args[2] || {}));
+      } else if (request.method === 'invoke') {
+        result = JSON.stringify(await callInvoke(args[0], args[1], args[2] || {}));
       } else if (request.method === 'detail') {
         result = JSON.stringify(await callDetail(args[0], String(args[1] || '')));
       } else {

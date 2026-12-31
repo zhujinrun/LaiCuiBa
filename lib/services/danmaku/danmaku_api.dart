@@ -60,6 +60,14 @@ class DanmakuMatch {
       episodeTitle.isEmpty ? animeTitle : '$animeTitle · $episodeTitle';
 }
 
+/// 搜索结果里的一个资源（作品）及其集数，供「选择弹幕」页按资源展开分集。
+class DanmakuAnime {
+  const DanmakuAnime({required this.title, required this.episodes});
+
+  final String title;
+  final List<DanmakuMatch> episodes;
+}
+
 /// 一个弹幕源。契约是 dandanplay 的 `/api/v2/*`。
 ///
 /// 没有 `appId`/`appSecret` 就不发签名头：自建的同构服务器一般不要签名，官方
@@ -72,6 +80,8 @@ class DanmakuSource {
     this.appId = '',
     this.appSecret = '',
     this.enabled = true,
+    this.pluginPath = '',
+    this.pluginVersion = '',
   });
 
   static const String officialBase = 'https://api.dandanplay.net';
@@ -89,15 +99,27 @@ class DanmakuSource {
   final String appSecret;
   final bool enabled;
 
+  /// 本机 JS 弹幕插件：脚本落盘路径与插件版本。为空表示普通 HTTP 弹幕源。
+  ///
+  /// 插件源的 [baseUrl] 只记录安装来源（下载地址或本地文件路径），
+  /// 播放时由组件运行环境执行插件，不发 dandanplay 兼容请求。
+  final String pluginPath;
+  final String pluginVersion;
+
+  bool get isPlugin => pluginPath.trim().isNotEmpty;
+
   bool get hasCredentials => appId.isNotEmpty && appSecret.isNotEmpty;
 
   bool get isBuiltin => id == builtin.id;
 
-  /// 官方接口必须签名；自建的 dandanplay 兼容服务不需要 AppId/AppSecret。
-  bool get needsCredentials => baseUrl.trim().isEmpty
-      ? isBuiltin
-      : Uri.tryParse(baseUrl)?.host.toLowerCase() ==
-          Uri.parse(officialBase).host.toLowerCase();
+  /// 官方接口必须签名；自建的 dandanplay 兼容服务与插件源都不需要 AppId/AppSecret。
+  bool get needsCredentials {
+    if (isPlugin) return false;
+    return baseUrl.trim().isEmpty
+        ? isBuiltin
+        : Uri.tryParse(baseUrl)?.host.toLowerCase() ==
+            Uri.parse(officialBase).host.toLowerCase();
+  }
 
   DanmakuSource copyWith({
     String? name,
@@ -105,6 +127,8 @@ class DanmakuSource {
     String? appId,
     String? appSecret,
     bool? enabled,
+    String? pluginPath,
+    String? pluginVersion,
   }) =>
       DanmakuSource(
         id: id,
@@ -113,6 +137,8 @@ class DanmakuSource {
         appId: appId ?? this.appId,
         appSecret: appSecret ?? this.appSecret,
         enabled: enabled ?? this.enabled,
+        pluginPath: pluginPath ?? this.pluginPath,
+        pluginVersion: pluginVersion ?? this.pluginVersion,
       );
 
   Map<String, Object?> toJson() => {
@@ -122,6 +148,8 @@ class DanmakuSource {
         'appId': appId,
         'appSecret': appSecret,
         'enabled': enabled,
+        if (pluginPath.isNotEmpty) 'pluginPath': pluginPath,
+        if (pluginVersion.isNotEmpty) 'pluginVersion': pluginVersion,
       };
 
   /// 坏掉的一条只丢掉自己，不能让整张源表加载失败。
@@ -138,6 +166,8 @@ class DanmakuSource {
       appId: '${raw['appId'] ?? ''}'.trim(),
       appSecret: '${raw['appSecret'] ?? ''}'.trim(),
       enabled: raw['enabled'] != false,
+      pluginPath: '${raw['pluginPath'] ?? ''}'.trim(),
+      pluginVersion: '${raw['pluginVersion'] ?? ''}'.trim(),
     );
   }
 
@@ -194,30 +224,48 @@ class DanmakuApi {
     String anime,
     String episode,
   ) async {
+    final animes = await searchAnime(anime, episode: episode);
+    return [
+      for (final a in animes) ...a.episodes,
+    ];
+  }
+
+  /// 按片名搜资源（`episode` 为空时返回每个资源的全部分集，「选择弹幕」页用）。
+  Future<List<DanmakuAnime>> searchAnime(
+    String anime, {
+    String? episode,
+  }) async {
     final result = await _send(
       'GET',
       '/api/v2/search/episodes',
-      query: {'anime': anime, 'episode': episode},
+      query: {
+        'anime': anime,
+        if (episode != null && episode.isNotEmpty) 'episode': episode,
+      },
     );
     final json = result.json;
     if (json is! Map) throw DanmakuException(_badBody(result));
     final list = json['animes'];
-    final out = <DanmakuMatch>[];
+    final out = <DanmakuAnime>[];
     if (list is List) {
-      for (final anime in list) {
-        if (anime is! Map) continue;
-        final title = '${anime['animeTitle'] ?? ''}';
-        final eps = anime['episodes'];
+      for (final animeRaw in list) {
+        if (animeRaw is! Map) continue;
+        final title = '${animeRaw['animeTitle'] ?? ''}';
+        final eps = animeRaw['episodes'];
         if (eps is! List) continue;
+        final episodes = <DanmakuMatch>[];
         for (final ep in eps) {
           if (ep is! Map) continue;
           final id = _intOf(ep['episodeId']);
           if (id == null) continue;
-          out.add(DanmakuMatch(
+          episodes.add(DanmakuMatch(
             episodeId: id,
             animeTitle: title,
             episodeTitle: '${ep['episodeTitle'] ?? ''}',
           ));
+        }
+        if (episodes.isNotEmpty) {
+          out.add(DanmakuAnime(title: title, episodes: episodes));
         }
       }
     }
