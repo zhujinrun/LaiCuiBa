@@ -85,11 +85,24 @@ void main() {
       );
     });
 
-    test('play 按 nid 取到对应集', () async {
-      final ep0 = await client!.play('fixture', 'fixture', '102', nid: 0);
-      final ep1 = await client!.play('fixture', 'fixture', '102', nid: 1);
+    test('play 按当前集条目取到对应集', () async {
+      final ep0 = await client!.play(
+        'fixture',
+        'fixture',
+        'https://example.test/fixture/b1.m3u8',
+      );
+      final ep1 = await client!.play(
+        'fixture',
+        'fixture',
+        'https://example.test/fixture/b2.m3u8',
+      );
       expect(ep0, endsWith('/b1.m3u8'));
       expect(ep1, endsWith('/b2.m3u8'));
+      // 传入 vod_id 不再能取到地址：真实的猫源同样按剧集条目解码。
+      expect(
+        await client!.play('fixture', 'fixture', '102', nid: 0),
+        isNull,
+      );
     });
 
     test('未知站点返回空结果而不是抛异常', () async {

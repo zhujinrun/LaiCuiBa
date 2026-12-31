@@ -1348,10 +1348,10 @@ class _ShellState extends State<Shell> {
         (url != null && PlayTarget.isLiveId(url));
 
     // 猫源「全盘搜」的 detail 给的是网盘凭证串（不含 ://）：必须把它作为
-    // vodId 交给猫源 /play，用配置网页已扫码登录的 Cookie 换直链与请求头。
-    // 直接塞给 mpv 会被当成本地路径，Windows 上因含 * 报 Invalid argument。
-    // 只在当前源确实是猫源时才这样判：其它源的无协议串可能是本地路径等，
-    // 不能被误送进猫源 /play。
+    // 当前剧集条目（/play 的 id）交给猫源，用配置网页已扫码登录的 Cookie
+    // 换直链与请求头。直接塞给 mpv 会被当成本地路径，Windows 上因含 * 报
+    // Invalid argument。只在当前源确实是猫源时才这样判：其它源的无协议串
+    // 可能是本地路径等，不能被误送进猫源 /play。
     final catSource = _store.currentSource;
     final isCatSource =
         catSource != null && _store.spiderAddressOf(catSource) != null;
@@ -1363,8 +1363,9 @@ class _ShellState extends State<Shell> {
         ? url
         : null;
 
-    // 猫源直链（m3u8/mp4）：也先经 playTargetReal 走一次 `/play`，拿源附加
-    // 的请求头与转换后的地址；站点不兼容时 store 回退这条直链并按站点记住。
+    // 猫源直链（m3u8/mp4）：也先经 playTargetReal 走一次 `/play`（直链就是
+    // 当前剧集条目，作为 `/play` 的 id），拿源附加的请求头与转换后的地址；
+    // 站点不兼容时 store 回退这条直链并按站点记住。
     final catDirect = isCatSource &&
         url != null &&
         url.isNotEmpty &&

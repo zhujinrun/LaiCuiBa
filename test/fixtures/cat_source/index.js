@@ -225,16 +225,16 @@ async function start(config) {
       }
 
       case 'play': {
-        const one = byId(body.id);
-        if (!one) return json(res, { error: 'no such vod' }, 404);
-        // 夹具的“线路”就是一个 URL；nid 选集。
-        const urls = String(one.vod_play_url)
-          .split('#')
-          .map((ep) => ep.split('$')[1])
-          .filter(Boolean);
-        const nid = Number(body.nid ?? 0);
-        const url = urls[Math.max(0, Math.min(nid, urls.length - 1))];
-        return json(res, { url, parse: 0 });
+        // catvod 的 play 动作遵循 TVBox 的 playerContent(flag, id) 约定：
+        // id 是当前集在 vod_play_url 里的条目（这里是 m3u8 地址），不是 vod_id。
+        const entry = typeof body.id === 'string' ? body.id : '';
+        const known = CATALOG.some((v) =>
+          String(v.vod_play_url)
+            .split('#')
+            .some((ep) => ep.split('$')[1] === entry),
+        );
+        if (!known) return json(res, { error: 'no such vod' }, 404);
+        return json(res, { url: entry, parse: 0 });
       }
 
       default:

@@ -463,9 +463,11 @@ class _DetailPageState extends State<DetailPage> {
                   context,
                   episodes,
                   line: selected,
-                  // 脚本源的 detail url 只是 playerContent 的 id；交给下载工具
-                  // 之前必须问源站换回真实地址，不能把 id 当链接复制。
-                  resolveUrl: store.resolvesPlayUrl
+                  // 脚本源/猫源的 detail url 只是 playerContent 或 `/play`
+                  // 的剧集条目；交给下载工具之前必须问源站换回真实地址，
+                  // 不能把条目（如 `gza:` 令牌）当链接复制。
+                  resolveUrl:
+                      store.resolvesPlayUrl || store.hasSpiderHome
                       ? (i) async {
                           final target = await store.playTargetReal(
                             item,

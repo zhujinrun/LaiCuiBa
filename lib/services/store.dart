@@ -2923,10 +2923,20 @@ class AppStore extends ChangeNotifier
         catPanelSession.isDirectPlaySite(host.sourceId, site.key)) {
       return PlayTarget(url: direct);
     }
-    // 猫源「全盘搜」在 detail 阶段给的是网盘凭证串（不含 ://），需要把它作为
-    // vodId 交给猫源的 play 接口换取真实直链和请求头；playId 省略时沿用 item.id。
-    final vodId = (playId != null && playId.isNotEmpty) ? playId : item.id;
-    if (vodId.isEmpty) {
+    // 猫源 `/play` 的 `id` 是**当前集在 detail 的 play_url 条目**（直链站的
+    // 播放地址、网盘站的凭证令牌、直播站的频道 id），不是作品的 vod_id：
+    // 自定义 JS 蜘蛛就是靠这个条目解码出剧集的，传 vod_id 会让它解不出来
+    // 并只能把入参原样回显（荐片、星芽、瓜子等都是这样失败的）。
+    final playEntry =
+        _catPlayEntry(
+          item,
+          flag: flag,
+          nid: nid,
+          directUrl: directUrl,
+          playId: playId,
+        ) ??
+        item.id;
+    if (playEntry.isEmpty) {
       return direct == null ? null : PlayTarget(url: direct);
     }
     int? playStatus;
@@ -2935,7 +2945,7 @@ class AppStore extends ChangeNotifier
       sourceId: host.sourceId,
       md5Url: host.md5Url,
       site: site,
-      vodId: vodId,
+      playEntry: playEntry,
       flag: flag,
       nid: nid,
       onStatus: (status, body) {
@@ -2945,6 +2955,15 @@ class AppStore extends ChangeNotifier
       },
     );
     if (target != null && target.url.isNotEmpty) {
+      // 少数站点仍可能把入参原样回显（`{"parse":1,"url":"<id>"}`）或要求
+      // 浏览器解析（parse=1）；detail 已带直链时以直链为准，否则播放器会把
+      // 非地址当本地路径打开并报「路径不对」。没有直链兜底时不要把非地址
+      // 交给播放器，留空让调用方换下一条线路。
+      final needsParse = _catNeedsParse(playBody);
+      if (direct != null && (needsParse || !target.url.contains('://'))) {
+        return PlayTarget(url: direct);
+      }
+      if (!target.url.contains('://')) return null;
       return PlayTarget(url: target.url, headers: target.headers);
     }
     // 源不兼容直链的 /play（404 / no such vod / unknown action）：回退 detail
@@ -2962,6 +2981,51 @@ class AppStore extends ChangeNotifier
     final text = raw?.trim() ?? '';
     if (text.isEmpty || !text.contains('://')) return null;
     return text;
+  }
+
+  /// 当前集交给猫源 `/play` 的 `id`：调用方已经解析出的剧集条目优先，
+  /// 否则从 detail 的 playLines 按线路名 + 集下标取出；都没有时返回 null
+  /// （旧记录退回到 item.id）。
+  static String? _catPlayEntry(
+    MediaItem item, {
+    String? flag,
+    int? nid,
+    String? directUrl,
+    String? playId,
+  }) {
+    final explicit = (directUrl ?? '').trim();
+    if (explicit.isNotEmpty) return explicit;
+    final credential = (playId ?? '').trim();
+    if (credential.isNotEmpty) return credential;
+    final lines = item.playLines;
+    if (lines.isEmpty) return null;
+    PlayLine? line;
+    if (flag != null && flag.isNotEmpty) {
+      for (final candidate in lines) {
+        if (candidate.name == flag) {
+          line = candidate;
+          break;
+        }
+      }
+    }
+    line ??= lines.first;
+    final episodes = line.episodes;
+    if (episodes.isEmpty) return null;
+    final index = (nid ?? 0).clamp(0, episodes.length - 1);
+    final entry = episodes[index].url.trim();
+    return entry.isEmpty ? null : entry;
+  }
+
+  /// `/play` 响应里的 `parse` 是否为「需要浏览器解析」。
+  static bool _catNeedsParse(Map<String, dynamic>? body) {
+    final raw = body?['parse'];
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    if (raw is String) {
+      final text = raw.trim().toLowerCase();
+      return text.isNotEmpty && text != '0' && text != 'false';
+    }
+    return false;
   }
 
   /// Asks a TVBox source's `playerContent` about one episode.

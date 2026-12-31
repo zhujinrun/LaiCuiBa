@@ -270,21 +270,27 @@ class SpiderClient {
 
   /// Resolves the play URL for one episode.
   ///
-  /// The catvod `play` action takes `{id, flag, nid}` where `flag` is the line
-  /// name (线路) and `nid` the episode index, and answers either a single URL
-  /// (`{url}` / `{parse:0, url}`) or a list (`{list:[{url}]}`). This returns
-  /// the first usable URL, or null when the source has nothing to play.
+  /// The catvod `play` action follows TVBox's `playerContent(flag, id)` contract:
+  /// `id` is the chosen episode's own `play_url` entry from detail -- a direct
+  /// URL, a netdisk token or a live channel id, **not** the work's `vod_id` --
+  /// and `flag` is the line name. Custom JS spiders decode that entry to find
+  /// the stream; passing the vod_id makes them answer with the input echoed
+  /// back. `nid` is still sent for compatibility but sources read `id`.
+  ///
+  /// Answers either a single URL (`{url}` / `{parse:0, url}`), a quality list
+  /// or `{list:[{url}]}`. Returns the first usable URL, or null when the source
+  /// has nothing to play.
   Future<String?> play(
     String storeKey,
     String type,
-    String vodId, {
+    String playEntry, {
     String? flag,
     int? nid,
   }) async {
     final target = await playTarget(
       storeKey,
       type,
-      vodId,
+      playEntry,
       flag: flag,
       nid: nid,
     );
@@ -299,7 +305,7 @@ class SpiderClient {
   Future<PlayTarget?> playTarget(
     String storeKey,
     String type,
-    String vodId, {
+    String playEntry, {
     String? flag,
     int? nid,
     void Function(int status, Map<String, dynamic> body)? onStatus,
@@ -309,7 +315,7 @@ class SpiderClient {
       type,
       'play',
       {
-        'id': PlayTarget.normalizeLiveId(vodId),
+        'id': PlayTarget.normalizeLiveId(playEntry),
         if (flag != null && flag.isNotEmpty) 'flag': flag,
         if (nid != null) 'nid': nid,
       },
