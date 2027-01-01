@@ -57,7 +57,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('播放页搜索在线字幕用的 SubHD、射手网、OpenSubtitles'),
+      find.text('字幕账号凭据与自定义搜索源，播放页搜在线字幕用'),
       findsOneWidget,
     );
     expect(
@@ -168,11 +168,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('使用 SubHD'), findsOneWidget);
-    expect(find.text('中文字幕最多，不用账号'), findsOneWidget);
+    expect(find.textContaining('已接入站内搜索与下载'), findsOneWidget);
     expect(find.text('射手网（伪）assrt.net'), findsOneWidget);
     expect(find.text('使用射手网'), findsOneWidget);
     expect(find.text('使用 OpenSubtitles'), findsOneWidget);
-    expect(find.text('外文字幕最全'), findsOneWidget);
+    expect(find.textContaining('已接入官方搜索与下载'), findsOneWidget);
     expect(find.text('保存'), findsNWidgets(2));
     expect(find.textContaining('在 assrt.net 注册登录后'), findsOneWidget);
     expect(find.textContaining('到个人资料 → API Consumers 新建一个'), findsOneWidget);

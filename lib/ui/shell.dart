@@ -2126,12 +2126,18 @@ class _ShellState extends State<Shell> {
             subtitlePref: SubtitlePref.parse(_store.settings.subtitlePref),
             subtitlePriority: _store.settings.subtitlePriority,
             subtitleSize: _store.settings.subtitleSize,
+            subtitleStyle: _store.settings.subtitleStyle,
             secondarySubtitle: SecondarySubtitle.parse(
               _store.settings.secondarySubtitle,
             ),
             initialSubtitleFile: _store.externalSubtitleFor(player.subtitleKey),
             onSubtitleFile: (path) =>
                 _store.saveExternalSubtitle(player.subtitleKey, path),
+            onOpenSubtitleSites: () {
+              _closePlayer();
+              // 「字幕网站」已并入账号管理（自定义搜索源 + 凭据同页）。
+              _select(LcbPage.settings, settingsSub: '账号字幕网站');
+            },
             danmakuSources: _store.danmakuSources,
             danmakuEnabled: _store.settings.danmakuEnabled,
             onDanmakuChanged: (value) => _store.updateSettings(

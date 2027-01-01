@@ -34,12 +34,7 @@ import 'package:lai_cui_ba/services/tvbox_host.dart'
     show TvBoxHost, TvBoxPhase, TvBoxStatus;
 import 'package:lai_cui_ba/services/ui_locale.dart';
 import 'package:lai_cui_ba/ui/pages/settings_page.dart'
-    show
-        aiTranslationDialogCloseKey,
-        aiTranslationDialogConfirmKey,
-        aiTranslationDialogShellKey,
-        widgetAddressDialogCloseKey,
-        widgetAddressDialogShellKey;
+    show widgetAddressDialogCloseKey, widgetAddressDialogShellKey;
 import 'package:lai_cui_ba/ui/widgets/choice_dialog.dart' show LcbChoiceDialog;
 import 'package:lai_cui_ba/ui/widgets/input_dialog.dart' show LcbInputDialog;
 import 'package:lai_cui_ba/ui/widgets/input_number_dialog.dart'
@@ -162,84 +157,32 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
   });
 
-  testWidgets('播放 → 字幕 → 字幕网站三级可达，逐级返回不跳级', (tester) async {
+  testWidgets('账号管理 → 字幕网站 → 添加字幕网站可达，逐级返回不跳级', (tester) async {
     await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-
-    // 入口行被 53a6acb 误删后，这两行在播放页完全消失。
-    expect(find.text('字幕'), findsOneWidget);
-    await tester.ensureVisible(find.text('字幕'));
+    await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
+    await tester.tap(find.text('账号管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('默认字幕'), findsOneWidget);
+    // 「字幕网站」入口已从播放 > 字幕 并到账号管理（原版全部字幕功能在这里）。
     await tester.ensureVisible(find.text('字幕网站'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('字幕网站'));
     await tester.pumpAndSettle();
 
     expect(find.text('添加字幕网站'), findsOneWidget);
+    expect(find.text('自定义搜索源'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
-    expect(find.text('默认字幕'), findsOneWidget);
-
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    expect(find.text('默认倍速'), findsOneWidget);
-  });
-
-  testWidgets('播放 → 字幕 → AI 翻译弹框复用共享外壳，保存写回真实配置', (tester) async {
-    await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-    await tester.ensureVisible(find.text('字幕'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('AI 翻译'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('AI 翻译'));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(aiTranslationDialogShellKey), findsOneWidget);
-    expect(find.byKey(aiTranslationDialogCloseKey), findsOneWidget);
-    expect(find.byKey(aiTranslationDialogConfirmKey), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(aiTranslationDialogShellKey),
-        matching: find.text('取消'),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(aiTranslationDialogShellKey),
-        matching: find.byType(TextField),
-      ),
-      findsNWidgets(4),
-    );
-
-    final keyField = find.byWidgetPredicate(
-      (widget) =>
-          widget is TextField &&
-          (widget.decoration?.labelText ?? '').contains('API Key'),
-    );
-    await tester.enterText(keyField, 'translation-key');
-    await tester.tap(find.byKey(aiTranslationDialogConfirmKey));
-    await tester.pumpAndSettle();
-
-    final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
-    expect(store.settings.aiApiKey, 'translation-key');
-    expect(find.byKey(aiTranslationDialogShellKey), findsNothing);
+    expect(find.text('资料与网络'), findsOneWidget);
   });
 
   testWidgets('字幕网站 → 添加字幕网站弹框复用共享外壳，保存写入真实配置', (tester) async {
     await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-    await tester.ensureVisible(find.text('字幕'));
+    await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
+    await tester.tap(find.text('账号管理'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('字幕网站'));
     await tester.pumpAndSettle();
@@ -266,13 +209,22 @@ void main() {
     final urlField = find.byWidgetPredicate(
       (widget) => widget is TextField && widget.decoration?.labelText == '搜索地址',
     );
+    final headersField = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == '请求头（选填）',
+    );
     await tester.enterText(nameField, '测试站');
     await tester.enterText(urlField, 'https://example.com/api?q={query}');
+    await tester.enterText(headersField, 'X-Api-Key: demo-key');
     await tester.tap(find.byKey(subtitleSiteDialogConfirmKey));
     await tester.pumpAndSettle();
 
     final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
-    expect(store.settings.subtitleSites.any((e) => e['name'] == '测试站'), isTrue);
+    final saved = store.settings.subtitleSites
+        .where((e) => e['name'] == '测试站')
+        .toList();
+    expect(saved.length, 1);
+    expect((saved.single['headers'] as Map)['X-Api-Key'], 'demo-key');
     expect(find.byKey(subtitleSiteDialogShellKey), findsNothing);
   });
 

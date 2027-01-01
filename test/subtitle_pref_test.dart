@@ -182,6 +182,32 @@ void main() {
       expect(SubtitlePref.parse('zh-CN'), SubtitlePref.auto);
       expect(SubtitlePref.parse(3), SubtitlePref.auto);
     });
+
+    test('original 八选一 slugs map onto the matching presets', () {
+      // 播放页「优先字幕」弹框写入的是原版 slug；映射缺了就会被当认不出的
+      // 值静默落回 auto——用户选了等于没选。
+      expect(SubtitlePref.parse('follow'), SubtitlePref.auto);
+      expect(SubtitlePref.parse('zh-hans'), SubtitlePref.chinese);
+      expect(SubtitlePref.parse('zh-hant'), SubtitlePref.chineseTraditional);
+    });
+
+    test('繁体优先挑繁体轨，没有繁体时退回其他中文字幕', () {
+      const tracks = [
+        TrackOption(id: '1', title: '简体中文', language: 'chs'),
+        TrackOption(id: '2', title: '繁體中文', language: 'cht'),
+      ];
+      expect(
+        SubtitlePref.chineseTraditional.pick(tracks),
+        '2',
+      );
+      expect(
+        SubtitlePref.chineseTraditional.pick([
+          const TrackOption(id: '1', title: '简体中文', language: 'chs'),
+        ]),
+        '1',
+        reason: '没有繁体时退回任意中文字幕，而不是放弃选择',
+      );
+    });
   });
 
   group('AppSettings subtitle fields', () {

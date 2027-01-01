@@ -55,7 +55,6 @@ import '../../services/short_drama_preload.dart';
 import '../../services/store.dart';
 import '../../services/system_browser.dart' show openInSystemBrowser;
 import '../../services/tmdb_cache.dart';
-import '../../services/track_choice.dart';
 import '../../services/tv_lan_control_session.dart'
     show TvLanControlSession, TvLanDevice;
 import '../../services/tv_lan_host.dart' show TvLanHost;
@@ -127,9 +126,7 @@ import '../widgets/account_settings.dart'
         TmdbSettingsContent;
 import '../widgets/kernel_dialog.dart';
 import '../widgets/playback_logs_dialog.dart' show showPlaybackLogsDialog;
-import '../widgets/subtitle_sites_settings.dart';
 import '../widgets/update_dialog.dart' show showUpdateDialog;
-import '../widgets/subtitle_style.dart';
 import 'package:lai_cui_ba/ui/widgets/remote_dialog_scope.dart';
 
 import '../widgets/l10n_text.dart';
@@ -419,7 +416,6 @@ class _SettingsPageState extends State<SettingsPage> {
     '导航栏',
     '搜索与输入',
     '播放',
-    '字幕',
     '弹幕源',
     '媒体徽章',
     '内置徽章',
@@ -927,10 +923,6 @@ class _SettingsPageState extends State<SettingsPage> {
         return _playerButtonLayoutRows(store);
       case '硬解兼容模式':
         return _codecCompatRows(store);
-      case '字幕':
-        return _subtitleRows(store);
-      case '字幕网站':
-        return const [SubtitleSitesSettings()];
       case '弹幕源':
         return _danmakuSourceRows(store);
       case '组件':
@@ -1281,14 +1273,6 @@ class _SettingsPageState extends State<SettingsPage> {
         message: '打开失败：$e',
       );
     }
-  }
-
-  Future<void> _showAiTranslationSettings() async {
-    final store = StoreScope.of(context);
-    await showRemoteDialog<void>(
-      context: context,
-      builder: (_) => _AiTranslationDialog(store: store),
-    );
   }
 
   Future<void> _showKernelDialog() async => showKernelDialog(context);
@@ -3383,16 +3367,10 @@ class _SettingsPageState extends State<SettingsPage> {
           value: store.settings.titleCleanEnabled ? '已开启' : '未开启',
           onTap: () => _open('集名与标题净化'),
         ),
-        _Row(
-          icon: CupertinoIcons.captions_bubble,
-          color: LcbColors.sysPink,
-          title: '字幕',
-          subtitle: '新开一集默认选哪一条、字多大',
-          value:
-              '${_subtitlePrefLabel(store.settings.subtitlePref)} · '
-              '${LcbSubtitleStyle.labelOf(store.settings.subtitleSize)}',
-          onTap: () => _open('字幕'),
-        ),
+        // 「字幕」子页（默认字幕/字号/AI 翻译/字幕网站/次字幕/两条记忆清除）
+        // 已按原版 IA 拆走：优先字幕与 AI 翻译配置本就有各自的入口（播放页
+        // 「优先字幕」行、AI 大模型子页），字号/次字幕只在播放器面板调，
+        // 字幕网站并入账号管理 > 字幕网站。原版没有播放 > 字幕这一栏。
         // 「自定义 mpv.conf」「硬解兼容模式」已搬进「内核设置」子页；
         // 「直播切换样式」「韩国版视频布局」在 1.1.9 明文里不存在且没有实现，
         // 连同不可用占位一起删除，不再把「本版没有」摊给用户。
@@ -3428,91 +3406,6 @@ class _SettingsPageState extends State<SettingsPage> {
     await store.clearCodecCompat(key);
     if (mounted) _toast('已清除：下次播放会再用直出硬解试一次');
   }
-
-  List<Widget> _subtitleRows(AppStore store) => [
-    const _GroupLabel('默认'),
-    _Group(
-      rows: [
-        _Row(
-          icon: CupertinoIcons.captions_bubble,
-          color: LcbColors.sysPink,
-          title: '默认字幕',
-          subtitle: '新开一集时先选这一种；播放页点过的那条永远优先',
-          value: _subtitlePrefLabel(store.settings.subtitlePref),
-          onTap: () => _pickSubtitlePref(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.textformat_size,
-          color: LcbColors.sysIndigo,
-          title: '字号',
-          subtitle: '字幕文字大小，改完立刻生效',
-          value:
-              '${LcbSubtitleStyle.labelOf(store.settings.subtitleSize)} '
-              '${store.settings.subtitleSize}',
-          onTap: () => _pickSubtitleSize(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.sparkles,
-          color: LcbColors.sysPurple,
-          title: 'AI 翻译',
-          subtitle: 'OpenAI 兼容接口；Key 只保存在本机，不进备份',
-          onTap: _showAiTranslationSettings,
-        ),
-        _Row(
-          icon: CupertinoIcons.globe,
-          color: LcbColors.sysPink,
-          title: '字幕网站',
-          subtitle: '配好搜索地址，播放时可以直接搜字幕挂到本集',
-          onTap: () => _open('字幕网站'),
-        ),
-        _Row(
-          icon: CupertinoIcons.rectangle_on_rectangle_angled,
-          color: LcbColors.sysTeal,
-          title: '次字幕',
-          subtitle: '显示在画面上方，和主字幕组成双语对照',
-          value: SecondarySubtitle.parse(
-            store.settings.secondarySubtitle,
-          ).label,
-          onTap: () => _pickSecondarySubtitle(store),
-        ),
-      ],
-    ),
-    const SizedBox(height: 23),
-    const _GroupLabel('每部剧的选择'),
-    _Group(
-      rows: [
-        _Row(
-          icon: CupertinoIcons.memories,
-          color: LcbColors.sysOrange,
-          title: '记住的轨道选择',
-          subtitle: store.trackPrefCount == 0
-              ? '在播放页换过画质、音轨或字幕的线路会记在这里'
-              : '这些线路下次打开还是你上次选的那几条',
-          value: store.trackPrefCount == 0 ? '无' : '${store.trackPrefCount} 条',
-          onTap: () => _clearTrackPrefs(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.doc_text,
-          color: LcbColors.sysGreen,
-          title: '记着的外挂字幕',
-          subtitle: store.externalSubtitleCount == 0
-              ? '在播放页的轨道面板里选过本地字幕的集会记在这里'
-              : '这些集下次打开会自己挂上同一个文件',
-          value: store.externalSubtitleCount == 0
-              ? '无'
-              : '${store.externalSubtitleCount} 集',
-          onTap: () => _clearExternalSubtitles(store),
-        ),
-      ],
-    ),
-    const SizedBox(height: 23),
-    const _Note(
-      '「默认字幕」只在一条线路还没有你的选择时生效。在播放页右下角的轨道'
-      '面板里点过任何一条（包括「关闭」），那部剧就按你点的来，不会再被这里'
-      '的默认值改回去。次字幕是另一条轨，挑不到就只显示主字幕。',
-      topGap: 0,
-    ),
-  ];
 
   /// 1.1.9「弹幕源」子页：没有可用源时只给空态和添加入口，不摆一张内置
   /// 假源；配置过以后直接列源卡片 + 说明，添加入口只在页头「+」。
@@ -3796,102 +3689,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (updated == null || !mounted) return;
     await store.saveDanmakuSource(updated);
     _toast('已保存「${updated.name}」');
-  }
-
-  /// 选项上那一行字直接用 [SubtitlePref.label]——它和原版逐字一致，别在这里
-  /// 另起一套叫法，两处一起看会对不上。
-  String _subtitlePrefLabel(String raw) => SubtitlePref.parse(raw).short;
-
-  Future<void> _pickSubtitlePref(AppStore store) async {
-    final picked = await _choose<SubtitlePref>('默认字幕', [
-      for (final p in SubtitlePref.values)
-        (value: p, label: p.label, hint: p.hint),
-    ], isCurrent: (v) => v == SubtitlePref.parse(store.settings.subtitlePref));
-    if (picked == null) return;
-    await store.updateSettings(
-      store.settings.copyWith(subtitlePref: picked.slug),
-    );
-    if (!mounted) return;
-    _toast('默认字幕：${_subtitlePrefLabel(picked.slug)}');
-  }
-
-  /// 次字幕：和主字幕组成双语对照，显示在画面上方。
-  Future<void> _pickSecondarySubtitle(AppStore store) async {
-    final picked = await _choose<SecondarySubtitle>(
-      '次字幕',
-      [
-        for (final s in SecondarySubtitle.values)
-          (
-            value: s,
-            label: s.label,
-            hint: s == SecondarySubtitle.off ? null : '显示在画面上方',
-          ),
-      ],
-      isCurrent: (v) =>
-          v == SecondarySubtitle.parse(store.settings.secondarySubtitle),
-    );
-    if (picked == null) return;
-    await store.updateSettings(
-      store.settings.copyWith(secondarySubtitle: picked.slug),
-    );
-    if (!mounted) return;
-    _toast('次字幕：${picked.label}');
-  }
-
-  Future<void> _pickSubtitleSize(AppStore store) async {
-    final picked = await _choose<int>('字幕字号', [
-      for (final e in LcbSubtitleStyle.presets.entries)
-        (value: e.key, label: e.value, hint: '${e.key} 像素'),
-    ], isCurrent: (v) => v == store.settings.subtitleSize);
-    if (picked == null) return;
-    await store.updateSettings(store.settings.copyWith(subtitleSize: picked));
-    if (!mounted) return;
-    _toast('字幕字号：${LcbSubtitleStyle.labelOf(picked)}（$picked）');
-  }
-
-  /// 清掉「这一集挂过哪个字幕文件」的记忆。文件本身不删——那是用户的文件。
-  Future<void> _clearExternalSubtitles(AppStore store) async {
-    final has = store.settings.externalSubtitles;
-    if (has.isEmpty) {
-      _toast('还没有哪一集记过外挂字幕');
-      return;
-    }
-    final live = store.externalSubtitleCount;
-    final confirmed = await showLcbConfirmDialog(
-      context: context,
-      title: '清除外挂字幕记录？',
-      message:
-          '共 ${has.length} 集（其中 $live 集的文件还在）。清除后这些集下次打开'
-          '不会再自动挂字幕，磁盘上的字幕文件不会被删除。',
-      confirmLabel: '清除',
-      danger: false,
-    );
-    if (confirmed != true || !mounted) return;
-    await store.clearExternalSubtitles();
-    if (!mounted) return;
-    _toast('已清除外挂字幕记录');
-  }
-
-  /// 清掉所有「这条线路上次选了哪条轨」的记忆，各线路回到播放器默认。
-  /// 先确认：换过十条线路的人不该被一次误点清空。
-  Future<void> _clearTrackPrefs(AppStore store) async {
-    final count = store.trackPrefCount;
-    if (count == 0) {
-      _toast('还没有哪条线路记过轨道选择');
-      return;
-    }
-    final confirmed = await showLcbConfirmDialog(
-      context: context,
-      title: '清除轨道选择？',
-      message:
-          '共 $count 条线路。清除后下次打开这些线路，画质、音轨、字幕都回到'
-          '播放器自己的默认。',
-      confirmLabel: '清除',
-    );
-    if (confirmed != true) return;
-    await store.clearTrackPrefs();
-    if (!mounted) return;
-    _toast('已清除 $count 条线路的轨道选择');
   }
 
   /// 单选弹窗：统一走 1.1.9 白色选择框，避免每处临时拼 AlertDialog 后反复返工。
@@ -7222,130 +7019,6 @@ class _WidgetAddressDialogState extends State<_WidgetAddressDialog> {
             key: widgetAddressDialogConfirmKey,
             label: '安装',
             onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 1.1.9「外观 → 语言」专用弹框。尺寸、圆角和分隔线缩进按原版截图取样：
-/// 白色外壳 560 宽、浅灰分组列表 526 宽、七行各 50 高，选中勾用原版的淡紫。
-const aiTranslationDialogShellKey = Key('ai_translation_dialog_shell');
-const aiTranslationDialogCloseKey = Key('ai_translation_dialog_close');
-const aiTranslationDialogConfirmKey = Key('ai_translation_dialog_confirm');
-
-class _AiTranslationDialog extends StatefulWidget {
-  const _AiTranslationDialog({required this.store});
-
-  final AppStore store;
-
-  @override
-  State<_AiTranslationDialog> createState() => _AiTranslationDialogState();
-}
-
-class _AiTranslationDialogState extends State<_AiTranslationDialog> {
-  late final _base = TextEditingController(
-    text: widget.store.settings.aiBaseUrl,
-  );
-  late final _model = TextEditingController(
-    text: widget.store.settings.aiModel,
-  );
-  late final _key = TextEditingController(text: widget.store.settings.aiApiKey);
-  late final _lang = TextEditingController(
-    text: widget.store.settings.aiTargetLang,
-  );
-
-  @override
-  void dispose() {
-    _base.dispose();
-    _model.dispose();
-    _key.dispose();
-    _lang.dispose();
-    super.dispose();
-  }
-
-  Widget _field({
-    required String label,
-    String? hint,
-    required TextEditingController controller,
-    bool obscure = false,
-  }) => Container(
-    height: 49,
-    alignment: Alignment.centerLeft,
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    decoration: BoxDecoration(
-      color: LcbColors.dialogField,
-      borderRadius: BorderRadius.circular(LcbRadius.field),
-    ),
-    child: TextField(
-      controller: controller,
-      obscureText: obscure,
-      maxLines: 1,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        labelStyle: TextStyle(
-          fontSize: LcbType.title,
-          color: LcbColors.dialogQuiet,
-        ),
-        border: InputBorder.none,
-        isDense: true,
-        contentPadding: EdgeInsets.zero,
-      ),
-      style: TextStyle(fontSize: LcbType.title, color: LcbColors.dialogTitle),
-    ),
-  );
-
-  void _save() {
-    widget.store.updateSettings(
-      widget.store.settings.copyWith(
-        aiBaseUrl: _base.text.trim(),
-        aiModel: _model.text.trim(),
-        aiApiKey: _key.text.trim(),
-        aiTargetLang: _lang.text.trim().isEmpty ? '简体中文' : _lang.text.trim(),
-      ),
-    );
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LcbDialogShell(
-      shellKey: aiTranslationDialogShellKey,
-      closeKey: aiTranslationDialogCloseKey,
-      title: 'AI 翻译字幕',
-      bottomPadding: 20,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: LcbDialogShell.titleGap),
-          _field(
-            label: '接口地址',
-            hint: 'https://api.openai.com/v1',
-            controller: _base,
-          ),
-          const SizedBox(height: 10),
-          _field(label: '模型', controller: _model),
-          const SizedBox(height: 10),
-          _field(label: 'API Key（本机保存，翻译需填写）', controller: _key, obscure: true),
-          const SizedBox(height: 10),
-          _field(label: '翻译成', controller: _lang),
-          const SizedBox(height: 14),
-          Text(
-            'Key 只保存在本机，不进备份。内核自己画字幕时拿不到文字，AI 翻译要换成 MPV 或 Exo；本客户端用的就是 MPV。'
-            '图形字幕（PGS、VobSub）是图片，没有文字可翻。内封字幕要等句子出现才翻，会晚一两秒；字幕文字会发给你配置的大模型服务。',
-            style: TextStyle(
-              fontSize: LcbType.label,
-              color: LcbColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 22),
-          LcbDialogButton(
-            key: aiTranslationDialogConfirmKey,
-            label: '保存',
-            onPressed: _save,
           ),
         ],
       ),
