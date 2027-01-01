@@ -137,6 +137,14 @@ enum PlayerEscapeTarget { panel, player }
 PlayerEscapeTarget playerEscapeTarget({required bool panelOpen}) =>
     panelOpen ? PlayerEscapeTarget.panel : PlayerEscapeTarget.player;
 
+/// 播放页顶栏 + 底栏是否显示：弹幕面板 / 选择弹幕抽屉打开时整条让位，
+/// 免得面板压在底栏上；打开失败时钉住，保证返回和重试摸得到。
+bool playerChromeVisible({
+  required bool controlsVisible,
+  required bool hasOpenError,
+  required bool panelHidesChrome,
+}) => (controlsVisible || hasOpenError) && !panelHidesChrome;
+
 /// 弹幕的初始状态只由设置页的「默认显示弹幕」决定。
 /// 抽成顶层函数是为了在没有 libmpv 的测试环境里也能验证这条接线。
 bool initialDanmakuOn(bool configured) => configured;
@@ -244,11 +252,13 @@ class PlayerPage extends StatefulWidget {
     this.danmakuSources = const [],
     this.danmakuEnabled = false,
     this.danmakuAutoMatch = true,
+    this.danmakuPreferBuiltin = true,
     this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
     this.onDanmakuChanged,
     this.onDanmakuAutoMatchChanged,
+    this.onDanmakuPreferBuiltinChanged,
     this.onDanmakuStyleChanged,
     this.onDanmakuBlockTop,
     this.onDanmakuBlockBottom,
@@ -429,7 +439,11 @@ class PlayerPage extends StatefulWidget {
   /// 「选择弹幕」里手动选过一集才显示弹幕。
   final bool danmakuAutoMatch;
 
-  /// 弹幕样式（不透明度/字号/粗细/描边/显示区域/滚动时长），面板里改完写回设置。
+  /// 优先用视频自带的弹幕：源或平台自带弹幕时先用它，没有再用软件弹幕源。
+  final bool danmakuPreferBuiltin;
+
+  /// 弹幕样式（不透明度/字号/粗细/描边/显示区域/滚动时长/炫彩/覆盖黑边），
+  /// 面板里改完写回设置。
   final DanmakuStyle danmakuStyle;
 
   final bool danmakuBlockTop;
@@ -438,6 +452,7 @@ class PlayerPage extends StatefulWidget {
   /// 底栏弹幕开关切换后写回设置，让下次进播放页沿用同一状态。
   final ValueChanged<bool>? onDanmakuChanged;
   final ValueChanged<bool>? onDanmakuAutoMatchChanged;
+  final ValueChanged<bool>? onDanmakuPreferBuiltinChanged;
   final ValueChanged<DanmakuStyle>? onDanmakuStyleChanged;
   final ValueChanged<bool>? onDanmakuBlockTop;
   final ValueChanged<bool>? onDanmakuBlockBottom;
@@ -1169,6 +1184,22 @@ class _PlayerPageState extends State<PlayerPage> {
     widget.onDanmakuStyleChanged?.call(style);
   }
 
+  /// 弹幕层铺在哪：默认只覆盖视频画面（不含黑边），面板里开了「覆盖整个
+  /// 屏幕（含黑边）」才用整屏矩形。
+  Rect _danmakuStageRect(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    if (_danmakuStyle.coverFullScreen) return Offset.zero & screen;
+    final dw = _dw;
+    final dh = _dh;
+    return danmakuStageRect(
+      screen: screen,
+      video: (dw == null || dh == null || dw <= 0 || dh <= 0)
+          ? null
+          : Size(dw.toDouble(), dh.toDouble()),
+      fit: AspectMode.parse(_aspectFit).boxFit,
+    );
+  }
+
   /// 面板「选择弹幕」行的小字：把未配置 / 加载中 / 当前匹配 / 失败原因都说清楚。
   String get _danmakuPickSubtitle {
     if (_danmakuLoading) return '正在加载弹幕…';
@@ -1176,7 +1207,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (askable.isEmpty) {
       return widget.danmakuSources.isEmpty ||
               danmakuSourcesNeedCredentials(widget.danmakuSources)
-          ? '未配置弹幕源，可在 设置 - 弹幕源 中添加'
+          ? '未配置弹幕源，可在 设置 › 弹幕源 中添加'
           : '弹幕源都已停用';
     }
     if (_danmaku.isNotEmpty && _danmakuMatch != null) {
@@ -1197,7 +1228,9 @@ class _PlayerPageState extends State<PlayerPage> {
       _danmakuPickExpanded = null;
       _danmakuPickAnimes = const [];
     });
-    unawaited(_searchDanmakuPick(widget.title));
+    if (askableDanmakuSources(widget.danmakuSources).isNotEmpty) {
+      unawaited(_searchDanmakuPick(widget.title));
+    }
   }
 
   Future<void> _searchDanmakuPick(String keyword) async {
@@ -1210,7 +1243,7 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _danmakuPickQuery = query;
         _danmakuPickAnimes = const [];
-        _danmakuPickError = '还没有可用的弹幕源，去 设置 - 弹幕源 里添加';
+        _danmakuPickError = '还没有可用的弹幕源，去 设置 › 弹幕源 里添加';
       });
       return;
     }
@@ -1819,6 +1852,13 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
+  /// 弹幕面板与选择弹幕抽屉是整块浮层：开着时把顶栏 + 底栏一起收起来，
+  /// 否则底栏会从抽屉/面板底下露出来叠在一起（抽屉是全高的，还会切到顶栏）。
+  /// 打开它们时已经把 `_controlsVisible` 置回 true，关掉后面板变回 null，
+  /// 控制条就会自动回来，和原版一致。
+  bool get _panelHidesChrome =>
+      _panel == _PlayerPanel.danmaku || _panel == _PlayerPanel.danmakuPick;
+
   void _closePanels() {
     if (_panel == null) return;
     setState(() => _panel = null);
@@ -2363,7 +2403,12 @@ class _PlayerPageState extends State<PlayerPage> {
     // 打不开的时候控制条如果正好自动隐藏了，错误浮层又盖住了整块画面，
     // 用户就只剩下「重试 / 下一集」，连返回都摸不到。失败时把常驻控件
     // 钉回来，等下一集真正开了（duration 到了会清掉 _openError）再恢复自动隐藏。
-    final chromeVisible = _controlsVisible || _openError != null;
+    // 弹幕面板 / 选择弹幕抽屉打开时整条控制栏让位，关闭后再出现。
+    final chromeVisible = playerChromeVisible(
+      controlsVisible: _controlsVisible,
+      hasOpenError: _openError != null,
+      panelHidesChrome: _panelHidesChrome,
+    );
     // 平台能力快照：一次判定，全 build 复用。取代散落的 !Platform.isAndroid
     // 排除式判断，iOS/Web 不再被误当成有 window_manager 的桌面端。
     final platform = detectLcbPlatform();
@@ -2418,21 +2463,25 @@ class _PlayerPageState extends State<PlayerPage> {
           // 弹幕压在画面上、控制条之下：开关关掉或者没要到时这一层根本不存在，
           // 不留一个透明的空壳在上面对着手势层捣乱。
           if (_danmakuOn && _danmaku.isNotEmpty)
-            DanmakuLayer(
-              comments: _danmaku,
-              position: _position,
-              playing: _playing,
-              blockTop: widget.danmakuBlockTop,
-              blockBottom: widget.danmakuBlockBottom,
-              fontSize: _danmakuStyle.fontSize,
-              opacity: _danmakuStyle.opacity,
-              fontWeight: danmakuFontWeightFor(_danmakuStyle.fontWeight),
-              strokeWidth: _danmakuStyle.strokeWidth * 2,
-              displayArea: _danmakuStyle.displayArea,
-              scrollDurationMs: (_danmakuStyle.scrollSeconds * 1000).round(),
-              // 让开顶部状态栏与顶栏（返回键、标题拖动区约 49 高），
-              // 否则弹幕会顶到画面上沿压住这些控件。
-              topInset: MediaQuery.paddingOf(context).top + 64,
+            Positioned.fromRect(
+              rect: _danmakuStageRect(context),
+              child: DanmakuLayer(
+                comments: _danmaku,
+                position: _position,
+                playing: _playing,
+                blockTop: widget.danmakuBlockTop,
+                blockBottom: widget.danmakuBlockBottom,
+                fontSize: _danmakuStyle.fontSize,
+                opacity: _danmakuStyle.opacity,
+                fontWeight: danmakuFontWeightFor(_danmakuStyle.fontWeight),
+                strokeWidth: _danmakuStyle.strokeWidth * 2,
+                displayArea: _danmakuStyle.displayArea,
+                scrollDurationMs: (_danmakuStyle.scrollSeconds * 1000).round(),
+                // 让开顶部状态栏与顶栏（返回键、标题拖动区约 49 高），
+                // 否则弹幕会顶到画面上沿压住这些控件。
+                topInset: MediaQuery.paddingOf(context).top + 64,
+                colorful: _danmakuStyle.colorful,
+              ),
             ),
           // 次字幕：mpv 把它当成第二条轨，文字从 `secondary-sub-text` 报过来，
           // 这里照主字幕的字号画在画面上方，和主字幕组成双语对照。
@@ -2649,9 +2698,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           if (_panel == _PlayerPanel.danmaku)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: DanmakuPanel(
                 on: _danmakuOn,
                 onToggle: _toggleDanmaku,
@@ -2662,19 +2709,23 @@ class _PlayerPageState extends State<PlayerPage> {
                     widget.onDanmakuBlockBottom?.call(value),
                 style: _danmakuStyle,
                 onStyle: _updateDanmakuStyle,
-                hasSource: askableDanmakuSources(widget.danmakuSources).isNotEmpty,
                 autoMatch: widget.danmakuAutoMatch,
                 onAutoMatch: (value) =>
                     widget.onDanmakuAutoMatchChanged?.call(value),
+                preferBuiltin: widget.danmakuPreferBuiltin,
+                onPreferBuiltin: (value) =>
+                    widget.onDanmakuPreferBuiltinChanged?.call(value),
                 pickSubtitle: _danmakuPickSubtitle,
                 pickBusy: _danmakuLoading,
                 onPick: _openDanmakuPick,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.danmakuPick)
             Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+              top: 0,
+              right: 0,
+              bottom: 0,
               child: DanmakuPickPanel(
                 initialQuery: _danmakuPickQuery,
                 onSearch: (value) => unawaited(_searchDanmakuPick(value)),
@@ -2690,9 +2741,11 @@ class _PlayerPageState extends State<PlayerPage> {
                 currentEpisodeId: _danmakuMatch?.episodeId,
                 onPickEpisode: (anime, match) =>
                     unawaited(_pickDanmaku(anime, match)),
+                hasSource: askableDanmakuSources(widget.danmakuSources).isNotEmpty,
                 currentLabel: _danmakuMatch == null
                     ? null
-                    : '${_danmakuMatch!.label} · ${_danmaku.length} 条',
+                    : '${_danmakuMatch!.episodeTitle.isNotEmpty ? _danmakuMatch!.episodeTitle : _danmakuMatch!.label}'
+                        ' · ${_danmaku.length} 条',
                 onClose: () => setState(() => _panel = _PlayerPanel.danmaku),
               ),
             ),

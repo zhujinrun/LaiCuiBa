@@ -2142,6 +2142,10 @@ class _ShellState extends State<Shell> {
             onDanmakuAutoMatchChanged: (value) => _store.updateSettings(
               _store.settings.copyWith(danmakuAutoMatch: value),
             ),
+            danmakuPreferBuiltin: _store.settings.danmakuPreferBuiltin,
+            onDanmakuPreferBuiltinChanged: (value) => _store.updateSettings(
+              _store.settings.copyWith(danmakuPreferBuiltin: value),
+            ),
             danmakuStyle: _store.settings.danmakuStyle,
             onDanmakuStyleChanged: (style) => _store.updateSettings(
               _store.settings.copyWith(danmakuStyle: style),

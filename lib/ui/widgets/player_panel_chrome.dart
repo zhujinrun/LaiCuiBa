@@ -15,6 +15,11 @@ class PlayerPanelShell extends StatelessWidget {
     required this.child,
     this.width = 300,
     this.scrollable = true,
+    this.maxHeight,
+    this.fillHeight = false,
+    this.radius,
+    this.framed = true,
+    this.padding = const EdgeInsets.symmetric(vertical: 6),
   });
 
   final Widget child;
@@ -23,43 +28,73 @@ class PlayerPanelShell extends StatelessWidget {
   /// 选集这类自己管滚动的面板传 false，免得滚动条套滚动条。
   final bool scrollable;
 
+  /// 面板最大高度；空则按窗口高度留出上下边距后的旧公式。
+  final double? maxHeight;
+
+  /// 通栏抽屉（选择弹幕）由父级给定拉满的高度，不再夹一个 maxHeight。
+  final bool fillHeight;
+
+  /// 圆角；空则用默认卡片圆角。
+  final BorderRadius? radius;
+
+  /// 是否画边框与投影；贴边通栏抽屉不需要。
+  final bool framed;
+
+  /// 内容内边距；可滚动面板传 `EdgeInsets.zero` 自己管。
+  final EdgeInsets padding;
+
   @override
   Widget build(BuildContext context) {
     // 一行 34、一组标题 24。窗口矮的时候跟着收，剩下的靠滚动，而不是把最后
     // 几行切在屏幕外。
     final screen = MediaQuery.maybeOf(context)?.size.height ?? 720;
-    final maxHeight = (screen - 220).clamp(180.0, 560.0);
-    final body = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [child],
-    );
+    final limit = maxHeight ?? (screen - 220).clamp(180.0, 560.0);
+    final content = scrollable
+        ? SingleChildScrollView(
+            padding: padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [child],
+            ),
+          )
+        : child;
+    final radiusValue = radius ?? BorderRadius.circular(LcbRadius.card);
     return LcbGlassSurface(
       color: const Color(0xF21C1C1E),
-      borderRadius: BorderRadius.circular(LcbRadius.card),
+      borderRadius: radiusValue,
       child: Container(
         width: width,
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0x1FFFFFFF)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 24,
-              offset: Offset(0, 8),
-            ),
-          ],
-        ),
-        child: scrollable
-            ? SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: body,
+        constraints: fillHeight
+            ? const BoxConstraints()
+            : BoxConstraints(maxHeight: limit),
+        decoration: framed
+            ? BoxDecoration(
+                border: Border.all(color: const Color(0x1FFFFFFF)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x66000000),
+                    blurRadius: 24,
+                    offset: Offset(0, 8),
+                  ),
+                ],
               )
-            : body,
+            : null,
+        child: content,
       ),
     );
   }
 }
+
+/// 深色浮层里 InkWell 的悬浮/按压底色。不能继承全局 `hoverColor`：浅色主题
+/// 下它接近白色，整块泛白会把白色/浅灰文字盖得看不见。
+final WidgetStateProperty<Color?> playerPanelInkOverlay =
+    WidgetStateProperty.resolveWith((states) {
+  if (states.contains(WidgetState.pressed)) return const Color(0x33FFFFFF);
+  if (states.contains(WidgetState.focused)) return const Color(0x29FFFFFF);
+  if (states.contains(WidgetState.hovered)) return const Color(0x14FFFFFF);
+  return null;
+});
 
 /// 面板里的小组标题（「线路」「画质」「字幕」…）。
 class PanelGroupHeader extends StatelessWidget {

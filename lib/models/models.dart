@@ -1388,6 +1388,8 @@ class DanmakuStyle {
     this.strokeWidth = 1.2,
     this.displayArea = 0.5,
     this.scrollSeconds = 10,
+    this.colorful = false,
+    this.coverFullScreen = false,
   });
 
   /// 0.2..1.0，画弹幕时乘上的不透明度。
@@ -1408,6 +1410,12 @@ class DanmakuStyle {
   /// 一条滚动弹幕从进画到完全出画的秒数（5..30），原版「滚动时长 10秒」。
   final double scrollSeconds;
 
+  /// 炫彩弹幕：把一部分白色弹幕换成彩色和渐变描边，原版面板里的开关。
+  final bool colorful;
+
+  /// 覆盖整个屏幕（含黑边）：关着时弹幕只画在视频画面内，开着铺满整屏。
+  final bool coverFullScreen;
+
   DanmakuStyle copyWith({
     double? opacity,
     double? fontSize,
@@ -1415,6 +1423,8 @@ class DanmakuStyle {
     double? strokeWidth,
     double? displayArea,
     double? scrollSeconds,
+    bool? colorful,
+    bool? coverFullScreen,
   }) =>
       DanmakuStyle(
         opacity: opacity ?? this.opacity,
@@ -1423,6 +1433,8 @@ class DanmakuStyle {
         strokeWidth: strokeWidth ?? this.strokeWidth,
         displayArea: displayArea ?? this.displayArea,
         scrollSeconds: scrollSeconds ?? this.scrollSeconds,
+        colorful: colorful ?? this.colorful,
+        coverFullScreen: coverFullScreen ?? this.coverFullScreen,
       );
 
   Map<String, Object?> toJson() => {
@@ -1432,6 +1444,8 @@ class DanmakuStyle {
         'strokeWidth': strokeWidth,
         'displayArea': displayArea,
         'scrollSeconds': scrollSeconds,
+        'colorful': colorful,
+        'coverFullScreen': coverFullScreen,
       };
 
   /// 坏值回落到默认值并夹到合法区间，别让一条手改的配置把画面画没。
@@ -1454,6 +1468,8 @@ class DanmakuStyle {
       strokeWidth: numOr(raw['strokeWidth'], 1.2).clamp(0.0, 3.0).toDouble(),
       displayArea: numOr(raw['displayArea'], 0.5).clamp(0.25, 1.0).toDouble(),
       scrollSeconds: numOr(raw['scrollSeconds'], 10).clamp(5, 30).toDouble(),
+      colorful: raw['colorful'] == true,
+      coverFullScreen: raw['coverFullScreen'] == true,
     );
   }
 }
@@ -1553,6 +1569,7 @@ class AppSettings {
     this.externalSubtitles = const {},
     this.danmakuEnabled = false,
     this.danmakuAutoMatch = true,
+    this.danmakuPreferBuiltin = true,
     this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
@@ -1759,6 +1776,10 @@ class AppSettings {
   /// 在播放页「选择弹幕」里手动选过才显示弹幕。
   final bool danmakuAutoMatch;
 
+  /// 优先用视频自带的弹幕：源或平台自带弹幕时先用它，没有再用软件的弹幕源；
+  /// 关掉则反过来。默认开，对齐原版面板。
+  final bool danmakuPreferBuiltin;
+
   /// 播放页弹幕面板里的样式参数（不透明度、字号、粗细、描边、显示区域、滚动时长）。
   final DanmakuStyle danmakuStyle;
 
@@ -1924,6 +1945,7 @@ class AppSettings {
     Map<String, String>? externalSubtitles,
     bool? danmakuEnabled,
     bool? danmakuAutoMatch,
+    bool? danmakuPreferBuiltin,
     DanmakuStyle? danmakuStyle,
     bool? danmakuBlockTop,
     bool? danmakuBlockBottom,
@@ -2037,6 +2059,7 @@ class AppSettings {
       externalSubtitles: externalSubtitles ?? this.externalSubtitles,
       danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
       danmakuAutoMatch: danmakuAutoMatch ?? this.danmakuAutoMatch,
+      danmakuPreferBuiltin: danmakuPreferBuiltin ?? this.danmakuPreferBuiltin,
       danmakuStyle: danmakuStyle ?? this.danmakuStyle,
       danmakuBlockTop: danmakuBlockTop ?? this.danmakuBlockTop,
       danmakuBlockBottom: danmakuBlockBottom ?? this.danmakuBlockBottom,
@@ -2149,6 +2172,7 @@ class AppSettings {
     'externalSubtitles': externalSubtitles,
     'danmakuEnabled': danmakuEnabled,
     'danmakuAutoMatch': danmakuAutoMatch,
+    'danmakuPreferBuiltin': danmakuPreferBuiltin,
     'danmakuStyle': danmakuStyle.toJson(),
     'danmakuBlockTop': danmakuBlockTop,
     'danmakuBlockBottom': danmakuBlockBottom,
@@ -2311,6 +2335,7 @@ class AppSettings {
       externalSubtitles: _readStringMap(extra.remove('externalSubtitles')),
       danmakuEnabled: pop('danmakuEnabled', false),
       danmakuAutoMatch: pop('danmakuAutoMatch', true),
+      danmakuPreferBuiltin: pop('danmakuPreferBuiltin', true),
       danmakuStyle: DanmakuStyle.fromJson(extra.remove('danmakuStyle')),
       danmakuBlockTop: pop('danmakuBlockTop', false),
       danmakuBlockBottom: pop('danmakuBlockBottom', false),
