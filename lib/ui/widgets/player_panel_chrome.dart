@@ -86,6 +86,87 @@ class PlayerPanelShell extends StatelessWidget {
   }
 }
 
+/// 播放页右侧通栏抽屉（「选择弹幕」「评论」）共用的外壳与标题栏。
+///
+/// 右侧通栏抽屉（「选择弹幕」「评论」）共用的外壳与标题栏：左侧 16 圆角、
+/// 贴边无边框的暗色抽屉，以及「20/w700 白色标题 + 圆形关闭钮」的标题行。
+/// 宽度由各抽屉自行指定（选择弹幕沿用 360，评论按原版 480），窄屏时不超过视口。
+class PlayerDrawerShell extends StatelessWidget {
+  const PlayerDrawerShell({
+    super.key,
+    required this.title,
+    required this.onClose,
+    required this.child,
+    this.closeKey,
+    this.width = 360,
+  });
+
+  final String title;
+  final VoidCallback onClose;
+  final Widget child;
+  final Key? closeKey;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.maybeOf(context);
+    final topInset = media?.padding.top ?? 0;
+    // 宽度由各抽屉指定；窄屏手机不超出视口。
+    final effectiveWidth = media == null
+        ? width
+        : width.clamp(0.0, media.size.width);
+    return PlayerPanelShell(
+      width: effectiveWidth,
+      fillHeight: true,
+      scrollable: false,
+      framed: false,
+      radius: const BorderRadius.horizontal(left: Radius.circular(16)),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(18, 16 + topInset, 10, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                InkWell(
+                  key: closeKey,
+                  onTap: onClose,
+                  overlayColor: playerPanelInkOverlay,
+                  customBorder: const CircleBorder(),
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: LcbColors.primaryDim.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child:
+                        const Icon(Icons.close, size: 18, color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
 /// 深色浮层里 InkWell 的悬浮/按压底色。不能继承全局 `hoverColor`：浅色主题
 /// 下它接近白色，整块泛白会把白色/浅灰文字盖得看不见。
 final WidgetStateProperty<Color?> playerPanelInkOverlay =

@@ -42,7 +42,7 @@ import '../widgets/danmaku_panel.dart';
 import '../widgets/danmaku_pick_panel.dart';
 import '../widgets/info_panel.dart';
 import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
-import '../widgets/comments_dialog.dart';
+import '../widgets/player_comments_drawer.dart';
 import '../widgets/kernel_panel.dart';
 import '../widgets/subtitle_search_dialog.dart';
 import '../widgets/subtitle_style.dart';
@@ -575,6 +575,7 @@ enum _PlayerPanel {
   subtitle,
   danmaku,
   danmakuPick,
+  comments,
   info,
   kernel,
   skip,
@@ -1107,12 +1108,13 @@ class _PlayerPageState extends State<PlayerPage> {
     _pumpClock();
   }
 
-  void _showComments() => showCommentsDialog(
-        context,
-        title: widget.title,
-        year: widget.badgeItem?.year,
-        posterUrl: widget.badgeItem?.image,
-      );
+  void _showComments() {
+    _hideTimer?.cancel();
+    setState(() {
+      _controlsVisible = true;
+      _panel = _PlayerPanel.comments;
+    });
+  }
 
   /// AI 播放诊断：把这一场的真实状态和滚动日志交给用户自己配的大模型。
   /// 没配置 Key 时明确说清楚，不发请求，也不摆一个点了没反应的按钮。
@@ -1897,7 +1899,9 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 打开它们时已经把 `_controlsVisible` 置回 true，关掉后面板变回 null，
   /// 控制条就会自动回来，和原版一致。
   bool get _panelHidesChrome =>
-      _panel == _PlayerPanel.danmaku || _panel == _PlayerPanel.danmakuPick;
+      _panel == _PlayerPanel.danmaku ||
+      _panel == _PlayerPanel.danmakuPick ||
+      _panel == _PlayerPanel.comments;
 
   void _closePanels() {
     if (_panel == null) return;
@@ -2792,6 +2796,18 @@ class _PlayerPageState extends State<PlayerPage> {
                     : '${_danmakuMatch!.episodeTitle.isNotEmpty ? _danmakuMatch!.episodeTitle : _danmakuMatch!.label}'
                         ' · ${_danmaku.length} 条',
                 onClose: () => setState(() => _panel = _PlayerPanel.danmaku),
+              ),
+            ),
+          if (_panel == _PlayerPanel.comments)
+            Positioned(
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: CommentsDrawer(
+                title: widget.title,
+                year: widget.badgeItem?.year,
+                posterUrl: widget.badgeItem?.image,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.kernel)

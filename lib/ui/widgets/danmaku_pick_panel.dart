@@ -95,17 +95,13 @@ class _DanmakuPickPanelState extends State<DanmakuPickPanel> {
   @override
   Widget build(BuildContext context) {
     final expanded = _expandedAnime();
-    return PlayerPanelShell(
-      width: 360,
-      fillHeight: true,
-      scrollable: false,
-      framed: false,
-      radius: const BorderRadius.horizontal(left: Radius.circular(16)),
-      padding: EdgeInsets.zero,
+    return PlayerDrawerShell(
+      title: '选择弹幕',
+      onClose: widget.onClose,
+      closeKey: const Key('danmaku_pick_close'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(),
           if (!widget.hasSource)
             Expanded(child: _emptyState())
           else if (expanded != null) ...[
@@ -118,37 +114,6 @@ class _DanmakuPickPanelState extends State<DanmakuPickPanel> {
           ],
         ],
       ),
-    );
-  }
-
-  Widget _header() {
-    final topInset = MediaQuery.maybeOf(context)?.padding.top ?? 0;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(18, 16 + topInset, 8, 10),
-      child: Row(
-      children: [
-        const Expanded(
-          child: Text(
-            '选择弹幕',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        InkWell(
-          key: const Key('danmaku_pick_close'),
-          onTap: widget.onClose,
-          overlayColor: playerPanelInkOverlay,
-          borderRadius: BorderRadius.circular(LcbRadius.sm),
-          child: const Padding(
-            padding: EdgeInsets.all(8),
-            child: Icon(Icons.close, size: 20, color: Colors.white),
-          ),
-        ),
-      ],
-    ),
     );
   }
 
