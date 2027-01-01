@@ -1695,18 +1695,23 @@ void main() {
       expect(store.skipRuleFor('三体').outro, const Duration(seconds: 60));
     });
 
-    test('总开关关掉时本剧设置也不能绕过', () async {
+    test('全局默认关掉只停全局默认，本剧覆盖仍然生效', () async {
       final store = await fresh();
       await store.setSkipOverride('三体', const SkipOverride(introMs: 15000));
       await store.updateSettings(
         store.settings.copyWith(skipIntroOutro: false),
       );
 
-      expect(store.skipRuleFor('三体'), SkipRule.none);
+      // 三体：片头是本剧设的 15 秒，仍生效；片尾没单独设，全局默认关了就不跳。
+      expect(store.skipRuleFor('三体').intro, const Duration(seconds: 15));
+      expect(store.skipRuleFor('三体').outro, Duration.zero);
+      // 没单独设过的剧：全局默认关闭，全部不跳。
+      expect(store.skipRuleFor('狂飙'), SkipRule.none);
       // 关掉不等于删掉：再打开还是原来那组。
       expect(store.settings.skipOverrides, hasLength(1));
       await store.updateSettings(store.settings.copyWith(skipIntroOutro: true));
       expect(store.skipRuleFor('三体').intro, const Duration(seconds: 15));
+      expect(store.skipRuleFor('三体').outro, const Duration(seconds: 60));
     });
 
     test('清除本剧设置会整条删掉，不留空壳', () async {

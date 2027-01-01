@@ -615,7 +615,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(store.settings.skipIntroOutro, isFalse);
-    expect(find.text('已关闭'), findsOneWidget);
+    expect(
+      find.text('全局默认已关闭：未单独设置的剧不跳，本剧设置仍生效'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('跳过片头片尾关闭后，片头/片尾时长禁用并在重开后保留已设值', (tester) async {
@@ -635,7 +638,8 @@ void main() {
     expect(store.settings.introSkipMs, 90000);
     expect(find.text('90 秒'), findsOneWidget);
 
-    // 关闭总开关：两行变「未启用」且去掉可点箭头，点击不再弹输入框。
+    // 关闭全局默认：两行禁用并标注「开启后生效」，已设的 90 秒保留显示但
+    // 不可编辑，点击不再弹输入框。
     await tester.ensureVisible(
       find.byKey(const Key('lcb_row_skip_intro_outro')),
     );
@@ -643,9 +647,8 @@ void main() {
     await tester.tap(find.text('跳过片头片尾'));
     await tester.pumpAndSettle();
     expect(store.settings.skipIntroOutro, isFalse);
-    expect(find.text('未启用'), findsNWidgets(2));
-    expect(find.text('需先开启「跳过片头片尾」'), findsNWidgets(2));
-    expect(find.text('90 秒'), findsNothing);
+    expect(find.text('全局默认已关闭，开启后生效'), findsNWidgets(2));
+    expect(find.text('90 秒'), findsOneWidget);
     for (final key in ['lcb_row_skip_intro', 'lcb_row_skip_outro']) {
       expect(
         find.descendant(
@@ -671,7 +674,7 @@ void main() {
     await tester.tap(find.text('跳过片头片尾'));
     await tester.pumpAndSettle();
     expect(store.settings.skipIntroOutro, isTrue);
-    expect(find.text('未启用'), findsNothing);
+    expect(find.text('全局默认已关闭，开启后生效'), findsNothing);
     expect(find.text('90 秒'), findsOneWidget);
   });
 

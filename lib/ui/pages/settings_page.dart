@@ -2976,19 +2976,21 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 跳过片头的总开关说明：时长没设时，开关打开也不会跳。
+  /// 「跳过片头片尾」开关的说明：它只是全局默认的开关，没单独设过的剧用它。
   String _skipRuleHint(AppStore store) {
-    if (!store.settings.skipIntroOutro) return '已关闭';
     final intro = store.settings.introSkipMs;
     final outro = store.settings.outroSkipMs;
-    if (intro <= 0 && outro <= 0) return '开关已开，但还没设时长，暂时不会跳';
-    return '按下面设置的秒数自动跳过';
+    if (!store.settings.skipIntroOutro) {
+      return '全局默认已关闭：未单独设置的剧不跳，本剧设置仍生效';
+    }
+    if (intro <= 0 && outro <= 0) return '全局默认已开启，但还没设时长，暂时不会跳';
+    return '全局默认：未单独设置的剧按下面秒数自动跳过';
   }
 
   String _skipLabel(int ms) => ms <= 0 ? '未设置' : '${ms ~/ 1000} 秒';
 
-  /// 设置片头/片尾时长。0 表示清除，和播放页「本剧设置」的语义一致。
-  /// 总开关关闭时时长不可设置，打开对应弹框的入口也一并禁用。
+  /// 全局默认关闭时这两行禁用（保留已填数值），开启后生效；本剧覆盖在播放页
+  /// 设置，不受这里影响。
   Future<void> _editSkip(AppStore store, {required bool intro}) async {
     if (!store.settings.skipIntroOutro) return;
     final currentMs = intro
@@ -3350,10 +3352,8 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '片头时长',
           subtitle: store.settings.skipIntroOutro
               ? '每集开头自动跳过这么长'
-              : '需先开启「跳过片头片尾」',
-          value: store.settings.skipIntroOutro
-              ? _skipLabel(store.settings.introSkipMs)
-              : '未启用',
+              : '全局默认已关闭，开启后生效',
+          value: _skipLabel(store.settings.introSkipMs),
           enabled: store.settings.skipIntroOutro,
           onTap: store.settings.skipIntroOutro
               ? () => _editSkip(store, intro: true)
@@ -3366,17 +3366,15 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '片尾时长',
           subtitle: store.settings.skipIntroOutro
               ? '离结尾这么近就算看完，接着下一集'
-              : '需先开启「跳过片头片尾」',
-          value: store.settings.skipIntroOutro
-              ? _skipLabel(store.settings.outroSkipMs)
-              : '未启用',
+              : '全局默认已关闭，开启后生效',
+          value: _skipLabel(store.settings.outroSkipMs),
           enabled: store.settings.skipIntroOutro,
           onTap: store.settings.skipIntroOutro
               ? () => _editSkip(store, intro: false)
               : null,
         ),
-        // 「本剧单独设置」只提供批量清除，不展示具体剧目，已从设置页隐藏；
-        // 播放页的单剧覆盖面板与总开关禁止覆盖的逻辑保持不变。
+        // 「本剧单独设置」不展示具体剧目，已从设置页隐藏；本剧覆盖在播放页
+        // 的「本剧片头片尾」面板里查看和修改，设置页这组只是全局默认值。
         _Row(
           icon: CupertinoIcons.textformat,
           color: LcbColors.sysTeal,

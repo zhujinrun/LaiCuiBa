@@ -2094,11 +2094,10 @@ class _ShellState extends State<Shell> {
             episodeIndex: player.episodeIndex,
             openEpisodePanel: player.openEpisodePanel,
             resume: player.resume,
-            // 全局值 + 本剧覆盖分两份交进去：播放页自己合并，面板才能说清
-            // 「这 90 秒是你给本剧设的，还是设置页那个默认值」。
+            // 全局默认 + 本剧覆盖分两份交进去：播放页自己合并，面板才能显示
+            // 每个字段当前的最终生效值。全局默认由 skipRule 决定，本剧覆盖照旧叠上去。
             skipGlobal: _store.skipRule,
             skipOverride: _store.skipOverrideFor(player.title),
-            skipEnabled: _store.settings.skipIntroOutro,
             onSkip: (o) => _store.setSkipOverride(player.title, o),
             awake: _awake,
             lines: player.lines,
@@ -2172,12 +2171,6 @@ class _ShellState extends State<Shell> {
             ),
             autoSwitchSource: _store.settings.autoSwitchSource,
             onAutoSwitchLine: (carry) => _autoSwitchLine(player, carry),
-            onIntroEnd: (position) => _store.updateSettings(
-              _store.settings.copyWith(introSkipMs: position.inMilliseconds),
-            ),
-            onOutroLength: (remaining) => _store.updateSettings(
-              _store.settings.copyWith(outroSkipMs: remaining.inMilliseconds),
-            ),
             aiConfig: AiTranslationConfig(
               baseUrl: _store.settings.aiBaseUrl,
               model: _store.settings.aiModel,

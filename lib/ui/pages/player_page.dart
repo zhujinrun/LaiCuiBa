@@ -227,7 +227,6 @@ class PlayerPage extends StatefulWidget {
     this.resume,
     this.skipGlobal = SkipRule.none,
     this.skipOverride = SkipOverride.none,
-    this.skipEnabled = true,
     this.onSkip,
     this.initialVolume = 100,
     this.initialRate = 1.0,
@@ -278,8 +277,6 @@ class PlayerPage extends StatefulWidget {
     this.onDecoderModeChanged,
     this.autoSwitchSource = false,
     this.onAutoSwitchLine,
-    this.onIntroEnd,
-    this.onOutroLength,
     this.aiConfig,
     this.danmakuService,
     this.lines = const [],
@@ -362,13 +359,9 @@ class PlayerPage extends StatefulWidget {
   /// derived here so the two halves cannot drift out of sync in the caller.
   final SkipOverride skipOverride;
 
-  /// The 跳过片头片尾 master switch, so the panel can explain why a pick would
-  /// have no effect instead of silently doing nothing.
-  final bool skipEnabled;
-
-  /// Called when the viewer picks an intro/outro for this work. The caller
-  /// persists it and rebuilds with the merged [skip], which the clock adopts
-  /// mid-session.
+  /// Called when the viewer picks an intro/outro for this work — from the panel
+  /// or the top-bar 片头 / 片尾 buttons. The caller persists it and rebuilds
+  /// with the merged skip, which the clock adopts mid-session.
   final ValueChanged<SkipOverride>? onSkip;
 
   /// Volume (0-150, default 100) and speed to open with — the values the last session was
@@ -483,8 +476,6 @@ class PlayerPage extends StatefulWidget {
   final int mpvMaxBufferSeconds;
   final String mpvRenderer;
   final ValueChanged<String>? onDecoderModeChanged;
-  final ValueChanged<Duration>? onIntroEnd;
-  final ValueChanged<Duration>? onOutroLength;
 
   /// AI 字幕翻译配置；null 表示用户还没填 Key。
   final AiTranslationConfig? aiConfig;
@@ -603,10 +594,11 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// The rule in force right now, and the one the clock was last told about.
   ///
-  /// The master switch gates the merge as well, so a work's own override can
-  /// never outlive "跳过片头片尾: 关" — otherwise turning the feature off in
-  /// settings would leave some shows still jumping.
-  SkipRule get _mergedSkip => widget.isLive || !widget.skipEnabled
+  /// [skipGlobal] is already the global *default*: empty when the settings
+  /// toggle is off or nothing was set. A work's own override still applies on
+  /// top of it, so turning the global default off only stops works that never
+  /// set anything of their own.
+  SkipRule get _mergedSkip => widget.isLive
       ? SkipRule.none
       : widget.skipGlobal.mergeOverride(widget.skipOverride);
   late SkipRule _appliedSkip = _mergedSkip;
@@ -1057,25 +1049,61 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  /// 原版顶栏 |<：把当前播放点设为片头结束，全集共用。
+  /// 原版顶栏 |<：把当前播放点设为本剧片头。
+  ///
+  /// 写的是**本剧覆盖**（与面板同一份数据），不再改全局默认——在播放页里
+  /// 设的秒数只该对这一部剧生效。
   void _setIntroEnd() {
     if (_duration <= Duration.zero || _position <= Duration.zero) {
       _showNotice('还没有可设置的片头位置');
       return;
     }
-    widget.onIntroEnd?.call(_position);
-    _showNotice('片头：以后每集跳过到 ${_mmss(_position)}');
+    _saveOwnSkip(
+      widget.skipOverride.withIntro(_position.inMilliseconds),
+      ok: '片头：本剧从 ${_mmss(_position)} 开始跳过',
+    );
   }
 
-  /// 原版顶栏 >|：把当前剩余时长设为片尾长度，全集共用。
+  /// 原版顶栏 >|：把当前剩余时长设为本剧片尾长度。
   void _setOutroLength() {
     final remaining = _duration - _position;
     if (remaining <= Duration.zero) {
       _showNotice('已经没有片尾可设置');
       return;
     }
-    widget.onOutroLength?.call(remaining);
-    _showNotice('片尾：以后每集提前 ${remaining.inSeconds} 秒结束');
+    _saveOwnSkip(
+      widget.skipOverride.withOutro(remaining.inMilliseconds),
+      ok: '片尾：本剧提前 ${remaining.inSeconds} 秒结束',
+    );
+  }
+
+  /// 校验并落地一份本剧覆盖。
+  ///
+  /// 越界的值不保存也不改动现有设置——[SkipRule] 的护栏会让整组规则失效，
+  /// 与其静默作废，不如直接说明为什么没记下来。
+  bool _saveOwnSkip(SkipOverride next, {required String ok}) {
+    if (widget.isLive) {
+      _showNotice('直播不支持跳过片头片尾');
+      return false;
+    }
+    final merged =
+        acceptSkipChange(widget.skipGlobal, next, _duration);
+    if (merged == null) {
+      _showNotice('未保存：片头/片尾不符合跳过规则（单项≤片长40%，合计≤50%）');
+      return false;
+    }
+    _adoptSkip(next, merged);
+    _showNotice(ok);
+    return true;
+  }
+
+  /// 立即在当前这一集生效，并把新覆盖交给上层持久化。
+  void _adoptSkip(SkipOverride next, SkipRule merged) {
+    _appliedSkip = merged;
+    _clock.updateSkip(merged);
+    widget.onSkip?.call(next);
+    if (mounted) setState(() {});
+    _pumpClock();
   }
 
   void _showComments() => showCommentsDialog(
@@ -1967,13 +1995,18 @@ class _PlayerPageState extends State<PlayerPage> {
   /// A pick in the skip panel: hand it up to be stored, and adopt it here right
   /// away so a viewer who sets "90 秒" while sitting at 0:05 sees the jump now
   /// rather than at the next episode.
+  /// 步进／输入一次后立刻在当前这一集生效；面板保持打开，方便连续加减，
+    /// 关闭交给点外面、Esc 或再点顶栏的跳过按钮。
   void _pickSkip(SkipOverride next) {
-    final merged = widget.skipGlobal.mergeOverride(next);
-    _appliedSkip = merged;
-    _clock.updateSkip(merged);
-    setState(() => _panel = null);
-    widget.onSkip?.call(next);
-    _pumpClock();
+    final merged =
+        acceptSkipChange(widget.skipGlobal, next, _duration);
+    // 预设也可能对这部短片越界（3 分钟的剧设 180 秒）：拦下、把面板留在
+    // 原地，让用户换一个，而不是保存一个根本不会执行的秒数。
+    if (merged == null) {
+      _showNotice('未保存：片头/片尾不符合跳过规则（单项≤片长40%，合计≤50%）');
+      return;
+    }
+    _adoptSkip(next, merged);
     _showNotice(
       next.isEmpty
           ? '已恢复跟随全局设置'
@@ -2750,14 +2783,12 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           if (_panel == _PlayerPanel.skip)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: SkipPanel(
                 global: widget.skipGlobal,
                 own: widget.skipOverride,
                 effective: _clock.skip,
-                enabled: widget.skipEnabled,
+                live: widget.isLive,
                 onPicked: _pickSkip,
               ),
             ),
@@ -2976,7 +3007,7 @@ class PlayerTopBar extends StatelessWidget {
             key: const ValueKey('player-intro'),
             icon: Icons.skip_previous,
             label: '片头',
-            tooltip: '片头：把当前点设为片头结束',
+            tooltip: '本剧片头：把当前点设为本剧片头',
             iconMode: iconMode,
             onTap: onIntro,
           );
@@ -2995,7 +3026,7 @@ class PlayerTopBar extends StatelessWidget {
             key: const ValueKey('player-outro'),
             icon: Icons.skip_next,
             label: '片尾',
-            tooltip: '片尾：把当前剩余设为片尾长度',
+            tooltip: '本剧片尾：把当前剩余设为本剧片尾',
             iconMode: iconMode,
             onTap: onOutro,
           );
