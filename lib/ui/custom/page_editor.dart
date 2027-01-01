@@ -603,7 +603,12 @@ class _SectionLabel extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 6),
     child: Text(
       text,
-      style: TextStyle(fontSize: LcbType.caption, color: LcbColors.textSecondary),
+      // 分组标题统一对齐设置子页的 GroupLabel：bodyLarge + w600 + settingsQuiet。
+      style: TextStyle(
+        fontSize: LcbType.bodyLarge,
+        fontWeight: FontWeight.w600,
+        color: LcbColors.settingsQuiet,
+      ),
     ),
   );
 }
