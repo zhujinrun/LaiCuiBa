@@ -20,6 +20,8 @@ class PlayerPanelShell extends StatelessWidget {
     this.radius,
     this.framed = true,
     this.padding = const EdgeInsets.symmetric(vertical: 6),
+    this.surfaceColor,
+    this.glassEnabled,
   });
 
   final Widget child;
@@ -43,6 +45,12 @@ class PlayerPanelShell extends StatelessWidget {
   /// 内容内边距；可滚动面板传 `EdgeInsets.zero` 自己管。
   final EdgeInsets padding;
 
+  /// 表面底色；空则沿用播放器浮层默认色。
+  final Color? surfaceColor;
+
+  /// 是否启用液态玻璃；空则跟随设置页。
+  final bool? glassEnabled;
+
   @override
   Widget build(BuildContext context) {
     // 一行 34、一组标题 24。窗口矮的时候跟着收，剩下的靠滚动，而不是把最后
@@ -61,7 +69,8 @@ class PlayerPanelShell extends StatelessWidget {
         : child;
     final radiusValue = radius ?? BorderRadius.circular(LcbRadius.card);
     return LcbGlassSurface(
-      color: const Color(0xF21C1C1E),
+      color: surfaceColor ?? const Color(0xF21C1C1E),
+      enabled: glassEnabled,
       borderRadius: radiusValue,
       child: Container(
         width: width,
@@ -99,6 +108,10 @@ class PlayerDrawerShell extends StatelessWidget {
     required this.child,
     this.closeKey,
     this.width = 360,
+    this.surfaceColor,
+    this.glassEnabled,
+    this.headerPadding,
+    this.closeIconSize = 18,
   });
 
   final String title;
@@ -106,6 +119,12 @@ class PlayerDrawerShell extends StatelessWidget {
   final Widget child;
   final Key? closeKey;
   final double width;
+  final Color? surfaceColor;
+  final bool? glassEnabled;
+
+  /// 标题行内边距；空则用抽屉默认内边距。
+  final EdgeInsets? headerPadding;
+  final double closeIconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -122,11 +141,14 @@ class PlayerDrawerShell extends StatelessWidget {
       framed: false,
       radius: const BorderRadius.horizontal(left: Radius.circular(16)),
       padding: EdgeInsets.zero,
+      surfaceColor: surfaceColor,
+      glassEnabled: glassEnabled,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(18, 16 + topInset, 10, 10),
+            padding:
+                headerPadding ?? EdgeInsets.fromLTRB(18, 16 + topInset, 10, 10),
             child: Row(
               children: [
                 Expanded(
@@ -153,8 +175,11 @@ class PlayerDrawerShell extends StatelessWidget {
                         color: LcbColors.primaryDim.withValues(alpha: 0.55),
                       ),
                     ),
-                    child:
-                        const Icon(Icons.close, size: 18, color: Colors.white),
+                    child: Icon(
+                      Icons.close,
+                      size: closeIconSize,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ],

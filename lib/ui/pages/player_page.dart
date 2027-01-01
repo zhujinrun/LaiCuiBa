@@ -41,10 +41,8 @@ import '../widgets/cast_sheet.dart';
 import '../widgets/danmaku_panel.dart';
 import '../widgets/danmaku_pick_panel.dart';
 import '../widgets/info_panel.dart';
-import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
 import '../widgets/player_comments_drawer.dart';
 import '../widgets/kernel_panel.dart';
-import '../widgets/subtitle_search_dialog.dart';
 import '../widgets/subtitle_style.dart';
 import '../widgets/track_panel.dart';
 import '../widgets/picture_panel.dart';
@@ -60,7 +58,6 @@ import '../widgets/episode_panel.dart';
 import '../widgets/playback_diagnose_sheet.dart';
 import '../widgets/playback_error_overlay.dart';
 import '../widgets/subtitle_panel.dart';
-import 'package:lai_cui_ba/ui/widgets/remote_dialog_scope.dart';
 import '../widgets/remote_focusable.dart';
 
 /// 窗口管理（最小化 / 最大化 / 全屏 / 小窗 / 关闭）是桌面专属能力，
@@ -246,6 +243,7 @@ class PlayerPage extends StatefulWidget {
     this.subtitlePref = SubtitlePref.auto,
     this.subtitlePriority = 'follow',
     this.subtitleSize = LcbSubtitleStyle.standard,
+    this.subtitleStyle = const SubtitleStylePref(),
     this.secondarySubtitle = SecondarySubtitle.off,
     this.initialSubtitleFile,
     this.danmakuSources = const [],
@@ -293,6 +291,7 @@ class PlayerPage extends StatefulWidget {
     this.onFinished,
     this.onDurationChanged,
     this.onSubtitleFile,
+    this.onOpenSubtitleSites,
     this.preloadNotice,
     this.awake,
     this.bossKey,
@@ -415,6 +414,9 @@ class PlayerPage extends StatefulWidget {
   /// 字幕字号，见 [LcbSubtitleStyle]。media_kit 把字幕画成 Flutter 文本，
   /// 所以这个值直接进 `Video` 的 `subtitleViewConfiguration`。
   final int subtitleSize;
+
+  /// 字幕样式偏好（颜色、描边、位置、字体、开关），实时驱动画面渲染。
+  final SubtitleStylePref subtitleStyle;
 
   /// 次字幕：显示在画面上方，和主字幕组成双语对照。关掉就一条都不画。
   final SecondarySubtitle secondarySubtitle;
@@ -540,6 +542,9 @@ class PlayerPage extends StatefulWidget {
   /// 「下载的字幕记在这一集上，下次播这一集会自动挂上」）。
   final ValueChanged<String?>? onSubtitleFile;
 
+  /// 字幕搜索里点「未设置字幕网站（点这里）」时跳转设置页；为空则只提示路径。
+  final VoidCallback? onOpenSubtitleSites;
+
   /// 短剧预载状态提示（正在预载 / 失败重试 / 未完成等），由 shell 写入，
   /// 本页监听后走统一的顶部临时提示。null 表示不显示。
   final ValueNotifier<String>? preloadNotice;
@@ -659,7 +664,6 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _externalPath;
   String? _externalLabel;
   bool _externalAttached = false;
-  bool _pickingSubtitle = false;
 
   /// 右下角那一个槽位：倍速 / 字幕 / 弹幕 / 信息 / 片头片尾 / 比例 / 画面 / 选集
   /// 同时只会开一个，所以存的是「现在开着哪个」而不是各管各的 bool。
@@ -1011,6 +1015,21 @@ class _PlayerPageState extends State<PlayerPage> {
       } on Object {
         // 属性在当前内核不存在时交给 mpv 忽略，不挡住播放。
       }
+    }
+  }
+
+  /// 「覆盖字幕自带样式」在支持 libass 的平台上由 mpv 执行；桌面端没有
+  /// libass，字幕由 Flutter 文本绘制，这个开关已经通过样式模型直接生效。
+  Future<void> _applySubtitleStyleToMpv() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'sub-ass-override',
+        widget.subtitleStyle.overrideAssStyle ? 'force' : 'no',
+      );
+    } on Object {
+      // 属性不存在时交给 mpv 忽略。
     }
   }
 
@@ -1400,6 +1419,7 @@ class _PlayerPageState extends State<PlayerPage> {
       // initState could hand mpv a property write before its handle is ready.
       await _applyDecoder();
       await _applyMpvKernelSettings();
+      await _applySubtitleStyleToMpv();
       await _player.setVolume(widget.initialVolume.toDouble());
       // 旧的连续滑块可能把 1.38x 写进默认倍速，开播时吸附到最近的固定档。
       await _player.setRate(snapPlaybackRate(widget.initialRate));
@@ -1667,56 +1687,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _showNotice(next ? 'AI 翻译已开' : 'AI 翻译已关');
   }
 
-  Future<void> _searchSubtitles() async {
-    final sites = [
-      for (final raw in StoreScope.of(context).settings.subtitleSites)
-        if ((raw['id'] as String?)?.isNotEmpty ?? false)
-          SubtitleSite.fromJson(raw),
-    ];
-    final picked = await showRemoteDialog<SubtitleFile>(
-      context: context,
-      builder: (_) => SubtitleSearchDialog(sites: sites),
-    );
-    if (picked == null || !mounted) return;
-    await _useSubtitleFile(picked);
-  }
-
-  Future<void> _pickSubtitleFile() async {
-    if (_pickingSubtitle) return;
-    _pickingSubtitle = true;
-    try {
-      final path = await chooseSubtitlePath();
-      if (path == null || !mounted) return;
-      final files = await openSubtitleFiles(path);
-      if (files.isEmpty || !mounted) return;
-      final picked = files.length == 1
-          ? files.first
-          : await _chooseFromArchive(files);
-      if (picked == null || !mounted) return;
-      await _useSubtitleFile(picked);
-    } on SubtitleFileException catch (e) {
-      _showNotice(e.message);
-    } catch (e) {
-      debugPrint('LcbPlayer: subtitle file failed: $e');
-      _showNotice('字幕文件读取失败');
-    } finally {
-      _pickingSubtitle = false;
-    }
-  }
-
-  /// 压缩包里有不止一条字幕时让用户挑；取消返回 null。
-  /// 走统一单选弹框（白卡，随主题），不再用深色写死的 AlertDialog。
-  Future<SubtitleFile?> _chooseFromArchive(List<SubtitleFile> files) {
-    return showLcbChoiceDialog<SubtitleFile>(
-      context: context,
-      title: '这个字幕包里有 ${files.length} 个字幕',
-      options: [
-        for (final f in files) (value: f, label: f.label, hint: null),
-      ],
-      isCurrent: (_) => false,
-    );
-  }
-
   Future<void> _useSubtitleFile(SubtitleFile file) async {
     setState(() => _panel = null);
     _externalPath = file.path;
@@ -1899,6 +1869,7 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 打开它们时已经把 `_controlsVisible` 置回 true，关掉后面板变回 null，
   /// 控制条就会自动回来，和原版一致。
   bool get _panelHidesChrome =>
+      _panel == _PlayerPanel.subtitle ||
       _panel == _PlayerPanel.danmaku ||
       _panel == _PlayerPanel.danmakuPick ||
       _panel == _PlayerPanel.comments;
@@ -2360,6 +2331,10 @@ class _PlayerPageState extends State<PlayerPage> {
       _appliedSkip = next;
       _clock.updateSkip(next);
     }
+    if (oldWidget.subtitleStyle.overrideAssStyle !=
+        widget.subtitleStyle.overrideAssStyle) {
+      unawaited(_applySubtitleStyleToMpv());
+    }
     if (oldWidget.url != widget.url) {
       // Same state object, new stream: nothing about the old timeline carries
       // over, so drop the panels rather than leaving stale choices on screen.
@@ -2485,8 +2460,9 @@ class _PlayerPageState extends State<PlayerPage> {
               controller: _controller,
               controls: NoVideoControls,
               fit: AspectMode.parse(_aspectFit).boxFit,
-              subtitleViewConfiguration: LcbSubtitleStyle.of(
+              subtitleViewConfiguration: LcbSubtitleStyle.ofStyle(
                 widget.subtitleSize,
+                widget.subtitleStyle,
               ),
             ),
           ),
@@ -2549,7 +2525,10 @@ class _PlayerPageState extends State<PlayerPage> {
                       textAlign: TextAlign.center,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: LcbSubtitleStyle.secondaryOf(widget.subtitleSize),
+                      style: LcbSubtitleStyle.secondaryOfStyle(
+                        widget.subtitleSize,
+                        widget.subtitleStyle,
+                      ),
                     ),
                   ),
                 ),
@@ -2718,19 +2697,89 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           if (_panel == _PlayerPanel.subtitle)
             Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
-              child: SubtitlePanel(
-                choices: _choices,
-                onSubtitle: (t) => _setSubtitle(t.id),
-                externalSubtitleLabel: _externalLabel,
-                onPickSubtitleFile: _pickSubtitleFile,
-                onSearchSubtitles: _searchSubtitles,
-                aiOn: _aiOn,
-                onToggleAi: _toggleAiTranslation,
-                onClearSubtitleFile: _externalLabel == null
-                    ? null
-                    : _clearSubtitleFile,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: Builder(
+                builder: (context) {
+                  final settings = StoreScope.of(context).settings;
+                  // 内置字幕站的凭据存在账号管理的 subtitleAccounts 里：射手网
+                  // Token、OpenSubtitles Api-Key 填了就能在播放页直接搜；
+                  // SubHD 只要开关没关就参与（开关缺省视为开）。
+                  final accounts = settings.extra['subtitleAccounts'] is Map
+                      ? settings.extra['subtitleAccounts'] as Map
+                      : null;
+                  String accountField(String service, String field) {
+                    final raw = accounts?[service];
+                    if (raw is! Map) return '';
+                    final value = raw[field];
+                    return value is String ? value : '';
+                  }
+
+                  bool accountEnabled(String service) {
+                    final raw = accounts?[service];
+                    if (raw is! Map) return true;
+                    final value = raw['enabled'];
+                    return value is! bool || value;
+                  }
+
+                  final subhdEnabled = accountEnabled('subhd');
+                  final opensubApiKey = accountEnabled('opensubtitles')
+                      ? accountField('opensubtitles', 'apiKey')
+                      : '';
+                  // 射手网（ASSRT）Token 存在账号管理的 subtitleAccounts 里；
+                  // 填了就能在播放页直接搜，不再依赖配置自建搜索地址。
+                  final assrtToken = accountField('assrt', 'token');
+                  return SubtitlePanel(
+                    choices: _choices,
+                    onSubtitle: (t) => _setSubtitle(t.id),
+                    externalSubtitleLabel: _externalLabel,
+                    onSubtitleFilePicked: _useSubtitleFile,
+                    onClearSubtitleFile: _externalLabel == null
+                        ? null
+                        : _clearSubtitleFile,
+                    sites: [
+                      for (final raw in settings.subtitleSites)
+                        if ((raw['id'] as String?)?.isNotEmpty ?? false)
+                          SubtitleSite.fromJson(raw),
+                    ],
+                    assrtToken: assrtToken,
+                    subhdEnabled: subhdEnabled,
+                    opensubApiKey: opensubApiKey,
+                    title: widget.title,
+                    // 标题里写明季的（第N季 / Season N / S01）自动带上，
+                    // 猜不出按 1；面板里的季步进仍可手动改。
+                    season: guessSeason(widget.title),
+                    episode: (widget.episodeIndex ?? 0) + 1,
+                    aiOn: _aiOn,
+                    aiReady: widget.aiConfig?.ready ?? false,
+                    onToggleAi: _toggleAiTranslation,
+                    secondarySubtitle: settings.secondarySubtitle,
+                    onSecondarySubtitle: (slug) => unawaited(
+                      StoreScope.of(context)
+                          .updateSettings(
+                            settings.copyWith(secondarySubtitle: slug),
+                          ),
+                    ),
+                    subtitleSize: settings.subtitleSize,
+                    subtitleStyle: settings.subtitleStyle,
+                    onSubtitleSizeChanged: (size) => unawaited(
+                      StoreScope.of(context).updateSettings(
+                        settings.copyWith(subtitleSize: size),
+                      ),
+                    ),
+                    onSubtitleStyleChanged: (style) => unawaited(
+                      StoreScope.of(context).updateSettings(
+                        settings.copyWith(subtitleStyle: style),
+                      ),
+                    ),
+                    onOpenSubtitleSites: widget.onOpenSubtitleSites ??
+                        () => _showNotice(
+                          '到 设置 > 账号管理 > 字幕网站 配置搜索地址',
+                        ),
+                    onClose: () => setState(() => _panel = null),
+                  );
+                },
               ),
             ),
           if (_panel == _PlayerPanel.info)

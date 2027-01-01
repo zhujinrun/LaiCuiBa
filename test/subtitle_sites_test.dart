@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lai_cui_ba/services/subtitle/sites.dart';
 import 'package:lai_cui_ba/ui/widgets/lcb_dialog_shell.dart' show LcbDialogShell;
 import 'package:lai_cui_ba/ui/widgets/subtitle_search_dialog.dart';
+import 'package:lai_cui_ba/ui/widgets/subtitle_sites_settings.dart'
+    show parseSubtitleSiteHeaders;
 
 void main() {
   test('字幕网站搜索与下载都走真 HTTP，结果落到本机文件', () async {
@@ -55,6 +57,68 @@ void main() {
       SubtitleSiteService.directoryOverride = null;
       dir.deleteSync(recursive: true);
     }
+  });
+
+  test('站点请求头透传到搜索与同源下载，并过滤逐跳头', () async {
+    HttpOverrides.global = null;
+    final dir = Directory.systemTemp.createTempSync('lcb_subs_hdr_');
+    SubtitleSiteService.directoryOverride = dir;
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    final base = 'http://127.0.0.1:${server.port}';
+    final seen = <String, String?>{};
+    server.listen((request) {
+      seen['${request.uri.path}:key'] = request.headers.value('X-Api-Key');
+      if (request.uri.path == '/search') {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'results': [
+              {'title': '带凭据字幕', 'url': '$base/dl.srt'},
+            ],
+          }),
+        );
+      } else {
+        request.response.headers.contentType =
+            ContentType('text', 'plain', charset: 'utf-8');
+        request.response.write('1\n00:00:00,000 --> 00:00:02,000\n凭据\n');
+      }
+      request.response.close();
+    });
+
+    try {
+      final site = SubtitleSite(
+        id: 's1',
+        name: '演示站',
+        urlTemplate: '$base/search?q={query}',
+        headers: const {'X-Api-Key': 'demo-key', 'Host': 'ignored.invalid'},
+      );
+      final decoded = SubtitleSite.fromJson(site.toJson());
+      expect(decoded.headers['X-Api-Key'], 'demo-key');
+
+      final hits = await SubtitleSiteService.search(decoded, '演示片');
+      expect(seen['/search:key'], 'demo-key');
+      expect(hits.single.title, '带凭据字幕');
+
+      final file = await SubtitleSiteService.download(
+        hits.single,
+        headers: decoded.headers,
+      );
+      expect(seen['/dl.srt:key'], 'demo-key');
+      expect(await file.readAsString(), contains('凭据'));
+    } finally {
+      await server.close();
+      SubtitleSiteService.directoryOverride = null;
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  test('请求头输入按行解析 Key: Value 并忽略无效行', () {
+    expect(
+      parseSubtitleSiteHeaders(
+        'X-Api-Key: demo-key\nAuthorization: Bearer demo-token\n\n无冒号行\n: 无键\n空值：\n',
+      ),
+      {'X-Api-Key': 'demo-key', 'Authorization': 'Bearer demo-token'},
+    );
   });
 
   testWidgets('没有配字幕网站时按原版说明，不塞假结果', (tester) async {

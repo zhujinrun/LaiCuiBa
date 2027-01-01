@@ -1474,6 +1474,132 @@ class DanmakuStyle {
   }
 }
 
+/// 播放页「字幕 → 样式」的持久化偏好，与原版那张面板逐项对应。
+///
+/// 字号仍复用 [AppSettings.subtitleSize]，这样设置页旧入口与抽屉里的「大小」
+/// 滑块始终指向同一份数据；其余参数放这里，坏值读回时回落默认值并夹到区间。
+class SubtitleStylePref {
+  const SubtitleStylePref({
+    this.position = 0,
+    this.stroke = 1.0,
+    this.textColor = 0xFFFFFFFF,
+    this.outlineColor = 0xFF000000,
+    this.fontFamily = '',
+    this.bold = false,
+    this.translucentBg = false,
+    this.overrideAssStyle = false,
+  });
+
+  /// 位置滑块 0..1；0 为默认（贴近画面底部），越大越靠上。
+  final double position;
+
+  /// 描边宽度 0..3，面板显示一位小数。
+  final double stroke;
+
+  /// 文字颜色 ARGB。
+  final int textColor;
+
+  /// 描边颜色 ARGB。
+  final int outlineColor;
+
+  /// 空串表示默认字体。
+  final String fontFamily;
+
+  final bool bold;
+
+  /// 半透明底：文字后面垫一块黑底，亮画面上也看得清。
+  final bool translucentBg;
+
+  /// 覆盖字幕自带样式：ASS 特效字幕也改用这里的样式。
+  final bool overrideAssStyle;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SubtitleStylePref &&
+          other.position == position &&
+          other.stroke == stroke &&
+          other.textColor == textColor &&
+          other.outlineColor == outlineColor &&
+          other.fontFamily == fontFamily &&
+          other.bold == bold &&
+          other.translucentBg == translucentBg &&
+          other.overrideAssStyle == overrideAssStyle;
+
+  @override
+  int get hashCode => Object.hash(
+        position,
+        stroke,
+        textColor,
+        outlineColor,
+        fontFamily,
+        bold,
+        translucentBg,
+        overrideAssStyle,
+      );
+
+  SubtitleStylePref copyWith({
+    double? position,
+    double? stroke,
+    int? textColor,
+    int? outlineColor,
+    String? fontFamily,
+    bool? bold,
+    bool? translucentBg,
+    bool? overrideAssStyle,
+  }) =>
+      SubtitleStylePref(
+        position: position ?? this.position,
+        stroke: stroke ?? this.stroke,
+        textColor: textColor ?? this.textColor,
+        outlineColor: outlineColor ?? this.outlineColor,
+        fontFamily: fontFamily ?? this.fontFamily,
+        bold: bold ?? this.bold,
+        translucentBg: translucentBg ?? this.translucentBg,
+        overrideAssStyle: overrideAssStyle ?? this.overrideAssStyle,
+      );
+
+  Map<String, Object?> toJson() => {
+        'position': position,
+        'stroke': stroke,
+        'textColor': textColor,
+        'outlineColor': outlineColor,
+        'fontFamily': fontFamily,
+        'bold': bold,
+        'translucentBg': translucentBg,
+        'overrideAssStyle': overrideAssStyle,
+      };
+
+  static SubtitleStylePref fromJson(Object? raw) {
+    if (raw is! Map) return const SubtitleStylePref();
+    double numOr(Object? value, double fallback) {
+      if (value is num) return value.toDouble();
+      return double.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    int colorOr(Object? value, int fallback) {
+      if (value is int) return value;
+      if (value is num) return value.toInt();
+      final text = '${value ?? ''}'.replaceFirst('#', '');
+      final parsed = int.tryParse(text, radix: 16);
+      if (parsed == null) return fallback;
+      return parsed < 0 ? fallback : (parsed | 0xFF000000);
+    }
+
+    final family = raw['fontFamily'];
+    return SubtitleStylePref(
+      position: numOr(raw['position'], 0).clamp(0.0, 1.0).toDouble(),
+      stroke: numOr(raw['stroke'], 1.0).clamp(0.0, 3.0).toDouble(),
+      textColor: colorOr(raw['textColor'], 0xFFFFFFFF),
+      outlineColor: colorOr(raw['outlineColor'], 0xFF000000),
+      fontFamily: family is String ? family : '',
+      bold: raw['bold'] == true,
+      translucentBg: raw['translucentBg'] == true,
+      overrideAssStyle: raw['overrideAssStyle'] == true,
+    );
+  }
+}
+
 /// Application settings, matching the original's `flutter.settings` map.
 ///
 /// Only the fields the rebuilt UI currently reads/writes are modelled; the
@@ -1565,6 +1691,7 @@ class AppSettings {
     this.miniProgress = false,
     this.subtitlePref = 'auto',
     this.subtitleSize = 32,
+    this.subtitleStyle = const SubtitleStylePref(),
     this.secondarySubtitle = 'off',
     this.externalSubtitles = const {},
     this.danmakuEnabled = false,
@@ -1759,6 +1886,9 @@ class AppSettings {
   /// 所以这是一个真实的排版值，不是 mpv 的属性。
   final int subtitleSize;
 
+  /// 播放页「字幕 → 样式」页签的样式偏好。
+  final SubtitleStylePref subtitleStyle;
+
   /// 次字幕：`off` / `zh` / `en` / `ja` / `ko`。显示在画面上方，和主字幕组成
   /// 双语对照；语义在 `SecondarySubtitle`。
   final String secondarySubtitle;
@@ -1941,6 +2071,7 @@ class AppSettings {
     bool? miniProgress,
     String? subtitlePref,
     int? subtitleSize,
+    SubtitleStylePref? subtitleStyle,
     String? secondarySubtitle,
     Map<String, String>? externalSubtitles,
     bool? danmakuEnabled,
@@ -2055,6 +2186,7 @@ class AppSettings {
       miniProgress: miniProgress ?? this.miniProgress,
       subtitlePref: subtitlePref ?? this.subtitlePref,
       subtitleSize: subtitleSize ?? this.subtitleSize,
+      subtitleStyle: subtitleStyle ?? this.subtitleStyle,
       secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       externalSubtitles: externalSubtitles ?? this.externalSubtitles,
       danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
@@ -2168,6 +2300,7 @@ class AppSettings {
     'miniProgress': miniProgress,
     'subtitlePref': subtitlePref,
     'subtitleSize': subtitleSize,
+    'subtitleStyle': subtitleStyle.toJson(),
     'secondarySubtitle': secondarySubtitle,
     'externalSubtitles': externalSubtitles,
     'danmakuEnabled': danmakuEnabled,
@@ -2329,6 +2462,7 @@ class AppSettings {
       miniProgress: pop('miniProgress', false),
       subtitlePref: _readSubtitlePref(extra.remove('subtitlePref')),
       subtitleSize: _readSubtitleSize(extra.remove('subtitleSize')),
+      subtitleStyle: SubtitleStylePref.fromJson(extra.remove('subtitleStyle')),
       secondarySubtitle: _readSecondarySubtitle(
         extra.remove('secondarySubtitle'),
       ),

@@ -96,7 +96,7 @@ Future<List<SubtitleFile>> openSubtitleFiles(
   }
 
   final ext = p.extension(path).toLowerCase();
-  final header = await _header(file);
+  final header = _header(file);
 
   // 先看魔数再看扩展名：有人把 .srt 存成了 .zip，也有人把 zip 改名成 .ass。
   if (_is7z(header)) {
@@ -180,12 +180,12 @@ String _safeName(String name) {
   return cleaned.isEmpty ? 'subtitle' : cleaned;
 }
 
-Future<List<int>> _header(File file) async {
-  final raf = await file.open();
+List<int> _header(File file) {
+  final raf = file.openSync();
   try {
-    return await raf.read(8);
+    return raf.readSync(8);
   } finally {
-    await raf.close();
+    raf.closeSync();
   }
 }
 
