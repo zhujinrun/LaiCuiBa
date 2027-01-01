@@ -844,7 +844,7 @@ class _RateButtonState extends State<_RateButton> {
 }
 
 /// 竖向倍速列表：深色圆角窄条，按参考图从上到下排 2.0x → 0.5x，当前档位
-/// 用蓝色标出。
+/// 用主题主色标出。
 class _RatePopup extends StatelessWidget {
   const _RatePopup({required this.rate, required this.onPick});
 
@@ -883,7 +883,7 @@ class _RatePopup extends StatelessWidget {
                           formatRateOption(kPlaybackRateStops[i]),
                           maxLines: 1,
                           style: TextStyle(
-                            color: i == selected ? _popupAccent : _rateTextColor,
+                            color: i == selected ? LcbColors.primary : _rateTextColor,
                             fontSize: 14,
                             fontWeight:
                                 i == selected ? FontWeight.w600 : FontWeight.w500,
@@ -903,7 +903,7 @@ class _RatePopup extends StatelessWidget {
 }
 
 /// 「更多」菜单里的倍速行：把六档固定倍速并排摆出来，点一下立即生效、
-/// 菜单保持打开可继续挑；与底栏竖向倍速浮层同一套档位和选中色。
+/// 菜单保持打开可继续挑；与底栏竖向倍速浮层同一套档位，选中色跟主题主色。
 class _MoreRateItem extends PopupMenuItem<void> {
   const _MoreRateItem({required this.rate, required this.onChanged})
     : super(child: const SizedBox.shrink());
@@ -964,7 +964,7 @@ class _MoreRateItemState extends PopupMenuItemState<void, _MoreRateItem> {
                               ? FontWeight.w600
                               : FontWeight.w400,
                           color: i == selected
-                              ? _popupAccent
+                              ? LcbColors.primary
                               : const Color(0xDEFFFFFF),
                         ),
                       ),
@@ -1227,14 +1227,13 @@ class _BarButtonState extends State<_BarButton> {
 
 /// 底栏竖向浮层（音量 / 倍速）与所贴按钮之间的间隔。
 const double _popupGap = 6;
-const Color _popupAccent = Color(0xFF00AEEC);
 
 /// 竖向音量浮层的尺寸：窄竖条、圆角；紧贴音量键上方居中弹出。
 const double _volumePopupWidth = 32;
 const double _volumePopupHeight = 100;
 
 /// 竖向倍速浮层的尺寸：六档固定倍速竖排，每档一行；与音量浮层同样圆角、
-/// 同样贴在倍速键正上方居中弹出。文字与选中色也沿用音量浮层那套深色底 + 蓝。
+/// 同样贴在倍速键正上方居中弹出。文字白色，选中档位用主题主色。
 const double _ratePopupWidth = 56;
 const double _rateItemHeight = 36;
 const Color _popupBackground = Color(0xFF121212);
@@ -1412,9 +1411,9 @@ class _VolumePopupState extends State<_VolumePopup> {
                   trackHeight: 2,
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
                   overlayShape: SliderComponentShape.noOverlay,
-                  activeTrackColor: _popupAccent,
+                  activeTrackColor: LcbColors.primary,
                   inactiveTrackColor: const Color(0xFFE7E7E7),
-                  thumbColor: _popupAccent,
+                  thumbColor: LcbColors.primary,
                 ),
                 child: Slider(
                   key: const ValueKey('player-volume-slider'),

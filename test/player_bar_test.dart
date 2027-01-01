@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lai_cui_ba/core/theme.dart';
 import 'package:lai_cui_ba/models/player_button_layout.dart';
 import 'package:lai_cui_ba/ui/widgets/player_bar.dart';
 
@@ -779,7 +780,7 @@ void main() {
     expect(popup.bottom, lessThanOrEqualTo(button.top));
     expect(popup.center.dx, closeTo(button.center.dx, 0.01));
 
-    // 从上到下 2.0x → 0.5x；当前档位 1.0x 蓝色，其余白色。
+    // 从上到下 2.0x → 0.5x；当前档位 1.0x 用主题主色，其余白色。
     const labels = ['2.0x', '1.5x', '1.25x', '1.0x', '0.75x', '0.5x'];
     final tops = <double>[];
     for (final label in labels) {
@@ -787,7 +788,7 @@ void main() {
       tops.add(tester.getTopLeft(find.text(label)).dy);
       expect(
         text.style?.color,
-        label == '1.0x' ? const Color(0xFF00AEEC) : Colors.white,
+        label == '1.0x' ? LcbColors.primary : Colors.white,
         reason: '$label 的颜色不对',
       );
     }
@@ -820,7 +821,7 @@ void main() {
 
     Color? colorOf(String label) =>
         tester.widget<Text>(find.text(label)).style?.color;
-    expect(colorOf('1.5x'), const Color(0xFF00AEEC));
+    expect(colorOf('1.5x'), LcbColors.primary);
     expect(colorOf('1.0x'), Colors.white);
   });
 
