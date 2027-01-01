@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lai_cui_ba/ui/widgets/comments_dialog.dart';
 import 'package:lai_cui_ba/ui/widgets/kernel_dialog.dart';
+import 'package:lai_cui_ba/ui/widgets/kernel_panel.dart';
+import 'package:lai_cui_ba/ui/widgets/player_panel_chrome.dart';
 
 Widget _host(VoidCallback onTap) => MaterialApp(
   home: Scaffold(
@@ -13,7 +15,45 @@ Widget _host(VoidCallback onTap) => MaterialApp(
 );
 
 void main() {
-  testWidgets('默认播放内核弹框按 1.1.9 列出 MPV / MDK 且当前 MPV', (tester) async {
+  testWidgets('播放内核面板复用 PlayerPanelShell 并按原版列出 MPV / ExoPlayer / MDK', (
+    tester,
+  ) async {
+    final picked = <String>[];
+    var closed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: KernelPanel(onPick: picked.add, onClose: () => closed++),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(PlayerPanelShell), findsOneWidget);
+    expect(find.byType(PlayerPanelHeader), findsOneWidget);
+    expect(find.text('播放内核'), findsOneWidget);
+    expect(find.byKey(const Key('kernel_panel_close')), findsOneWidget);
+    for (final label in ['MPV', 'ExoPlayer', 'MDK']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('兼容模式最广，支持 PGS / ASS 字幕'), findsOneWidget);
+    expect(find.text('仅 Android / iOS 可用'), findsOneWidget);
+    expect(find.text('libmdk，低开销并支持 FFmpeg 软解'), findsOneWidget);
+    expect(find.textContaining('杜比 P5 出现紫绿画面'), findsOneWidget);
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(tester.getSize(find.byType(PlayerPanelShell)).width, 400);
+
+    await tester.tap(find.byKey(const ValueKey('kernel-option:exoplayer')));
+    await tester.pump();
+    expect(picked, ['exoplayer']);
+
+    await tester.tap(find.byKey(const Key('kernel_panel_close')));
+    await tester.pump();
+    expect(closed, 1);
+  });
+
+  testWidgets('设置页默认播放内核弹框按 1.1.9 列出 MPV / MDK 且当前 MPV', (tester) async {
     await tester.pumpWidget(
       _host(() => showKernelDialog(tester.element(find.byType(Scaffold)))),
     );

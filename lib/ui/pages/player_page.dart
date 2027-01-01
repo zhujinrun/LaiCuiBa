@@ -43,7 +43,7 @@ import '../widgets/danmaku_pick_panel.dart';
 import '../widgets/info_panel.dart';
 import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
 import '../widgets/comments_dialog.dart';
-import '../widgets/kernel_dialog.dart';
+import '../widgets/kernel_panel.dart';
 import '../widgets/subtitle_search_dialog.dart';
 import '../widgets/subtitle_style.dart';
 import '../widgets/track_panel.dart';
@@ -576,6 +576,7 @@ enum _PlayerPanel {
   danmaku,
   danmakuPick,
   info,
+  kernel,
   skip,
   aspect,
   picture,
@@ -1772,6 +1773,17 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _toggleSkipPanel() => _togglePanel(_PlayerPanel.skip);
 
+  /// 播放页内核面板：当前只有 MPV 接入，其余档位如实说明，不假装已切换。
+  void _pickKernel(String value) {
+    setState(() => _panel = null);
+    if (value == 'mpv') return;
+    final match = KernelPanel.options
+        .where((option) => option.value == value)
+        .toList();
+    final label = match.isNotEmpty ? match.first.label : value;
+    _showNotice('$label 内核尚未接入，当前仍用 MPV');
+  }
+
   Future<void> _toggleFullScreen() async {
     final next = !_fullScreen;
     await dispatchFullScreen(
@@ -2642,7 +2654,7 @@ class _PlayerPageState extends State<PlayerPage> {
               visible: chromeVisible,
               iconMode: widget.buttonsIcon,
               layout: widget.buttonLayout,
-              onKernel: () => showKernelDialog(context),
+              onKernel: () => _togglePanel(_PlayerPanel.kernel),
               hardware: _decoderMode != 'software',
               onToggleHardware: _toggleDecoder,
               onIntro: _setIntroEnd,
@@ -2780,6 +2792,13 @@ class _PlayerPageState extends State<PlayerPage> {
                     : '${_danmakuMatch!.episodeTitle.isNotEmpty ? _danmakuMatch!.episodeTitle : _danmakuMatch!.label}'
                         ' · ${_danmaku.length} 条',
                 onClose: () => setState(() => _panel = _PlayerPanel.danmaku),
+              ),
+            ),
+          if (_panel == _PlayerPanel.kernel)
+            Center(
+              child: KernelPanel(
+                onPick: _pickKernel,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.skip)
