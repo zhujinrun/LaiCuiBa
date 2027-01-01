@@ -2790,6 +2790,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 effective: _clock.skip,
                 live: widget.isLive,
                 onPicked: _pickSkip,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.aspect)

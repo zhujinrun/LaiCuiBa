@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lai_cui_ba/core/theme.dart';
 import 'package:lai_cui_ba/services/skip_rule.dart';
+import 'package:lai_cui_ba/ui/widgets/player_panel_chrome.dart';
 import 'package:lai_cui_ba/ui/widgets/skip_panel.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
@@ -31,6 +32,7 @@ void main() {
           own: SkipOverride.none,
           effective: global,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -58,6 +60,7 @@ void main() {
             outro: Duration(seconds: 60),
           ),
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -80,6 +83,7 @@ void main() {
           own: SkipOverride.none,
           effective: global,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -102,6 +106,7 @@ void main() {
             outro: Duration(seconds: 60),
           ),
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -121,6 +126,7 @@ void main() {
           own: SkipOverride.none,
           effective: global,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -157,6 +163,7 @@ void main() {
             outro: Duration(seconds: 120),
           ),
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -177,6 +184,7 @@ void main() {
           own: SkipOverride.none,
           effective: global,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -205,6 +213,7 @@ void main() {
             outro: Duration(seconds: 60),
           ),
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -231,6 +240,7 @@ void main() {
           own: SkipOverride.none,
           effective: SkipRule.none,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -254,6 +264,7 @@ void main() {
           effective: const SkipRule(intro: Duration(seconds: 30)),
           live: true,
           onPicked: (o) => picked = o,
+          onClose: () {},
         ),
       ),
     );
@@ -285,6 +296,7 @@ void main() {
           own: const SkipOverride(introMs: 45000),
           effective: const SkipRule(intro: Duration(seconds: 45)),
           onPicked: (_) {},
+          onClose: () {},
         ),
       ),
     );
@@ -294,16 +306,39 @@ void main() {
     expect(_fieldText(tester, 'skip_intro_field'), '45');
   });
 
-  testWidgets('面板在 320 宽度内不溢出', (tester) async {
+  testWidgets('与弹幕设置面板共用通用外壳和标题栏，圆形关闭钮可点', (tester) async {
+    var closed = 0;
+    await tester.pumpWidget(
+      _wrap(
+        SkipPanel(
+          global: global,
+          own: SkipOverride.none,
+          effective: global,
+          onPicked: (_) {},
+          onClose: () => closed++,
+        ),
+      ),
+    );
+    expect(find.byType(PlayerPanelShell), findsOneWidget);
+    expect(find.byType(PlayerPanelHeader), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('skip_panel_root'))).width, 400);
+
+    await tester.tap(find.byKey(const Key('skip_panel_close')));
+    await tester.pump();
+    expect(closed, 1);
+  });
+
+  testWidgets('面板在 400 宽度内不溢出', (tester) async {
     await tester.pumpWidget(
       _wrap(
         SizedBox(
-          width: 320,
+          width: 400,
           child: SkipPanel(
             global: global,
             own: const SkipOverride(introMs: 30000, outroMs: 0),
             effective: const SkipRule(intro: Duration(seconds: 30)),
             onPicked: (_) {},
+            onClose: () {},
           ),
         ),
       ),
@@ -327,6 +362,7 @@ void main() {
               own: SkipOverride.none,
               effective: global,
               onPicked: (_) {},
+              onClose: () {},
             ),
           ),
         ),

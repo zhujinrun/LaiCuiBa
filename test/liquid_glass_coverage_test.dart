@@ -64,6 +64,7 @@ void main() {
           own: SkipOverride.none,
           effective: global,
           onPicked: (_) {},
+          onClose: () {},
         ),
       ),
     );

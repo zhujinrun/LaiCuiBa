@@ -3,8 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/theme.dart';
 import '../../services/skip_rule.dart';
-import 'glass_surface.dart';
-import 'player_panel_chrome.dart' show playerPanelInkOverlay;
+import 'player_panel_chrome.dart';
 import 'remote_focusable.dart';
 
 /// 播放页弹出的「本剧片头片尾」面板。
@@ -32,6 +31,7 @@ class SkipPanel extends StatelessWidget {
     required this.effective,
     this.live = false,
     required this.onPicked,
+    required this.onClose,
   });
 
   /// 全局默认：设置页那一组秒数。开关关闭或没设时是 [SkipRule.none]。
@@ -51,6 +51,9 @@ class SkipPanel extends StatelessWidget {
 
   final ValueChanged<SkipOverride> onPicked;
 
+  /// 关闭钮回调，与弹幕设置面板一致。
+  final VoidCallback onClose;
+
   /// 步进器每次加减的秒数。
   static const int stepSeconds = 5;
 
@@ -60,117 +63,96 @@ class SkipPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final editable = !live;
-    // 320 够一行「− [秒数] + 秒 … 跟随全局」；窄屏（竖屏手机）按屏宽收窄。
-    final fitWidth = MediaQuery.sizeOf(context).width - 24;
-    final width = fitWidth < 320 ? fitWidth : 320.0;
-    return LcbGlassSurface(
-      color: const Color(0xF21C1C1E),
-      borderRadius: BorderRadius.circular(LcbRadius.card),
-      child: Container(
-        key: const Key('skip_panel_root'),
-        width: width,
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0x1FFFFFFF)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 24,
-              offset: Offset(0, 8),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(14, 12, 14, 6),
-              child: Text(
-                '本剧片头片尾',
-                style: TextStyle(
-                  fontSize: LcbType.bodyLarge,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
+    final screen = MediaQuery.maybeOf(context)?.size.height ?? 720;
+    return PlayerPanelShell(
+      key: const Key('skip_panel_root'),
+      width: 400,
+      maxHeight: (screen - 72).clamp(320.0, 760.0),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PlayerPanelHeader(
+            title: '本剧片头片尾',
+            onClose: onClose,
+            closeKey: const Key('skip_panel_close'),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 12, 6),
+            child: Text(
+              _statusLine(),
+              style: TextStyle(
+                fontSize: LcbType.label,
+                height: 1.35,
+                color: live
+                    ? const Color(0xFFE0A0A0)
+                    : const Color(0xFF9A9AA2),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-              child: Text(
-                _statusLine(),
-                style: TextStyle(
-                  fontSize: LcbType.label,
-                  height: 1.35,
-                  color: live
-                      ? const Color(0xFFE0A0A0)
-                      : const Color(0xFF9A9AA2),
-                ),
-              ),
-            ),
-            _StepRow(
-              prefix: 'intro',
-              label: '片头',
-              ownMs: own.introMs,
-              effectiveSeconds: effective.intro.inSeconds,
-              enabled: editable,
-              onPick: (ms) => onPicked(own.withIntro(ms)),
-            ),
-            const SizedBox(height: 6),
-            _StepRow(
-              prefix: 'outro',
-              label: '片尾',
-              ownMs: own.outroMs,
-              effectiveSeconds: effective.outro.inSeconds,
-              enabled: editable,
-              onPick: (ms) => onPicked(own.withOutro(ms)),
-            ),
-            // 高度始终预留：设了/清掉本剧覆盖时只切换显隐，面板整体高度不变，
-            // 不会因为这一行出现或消失而上下跳动。
-            SizedBox(
-              key: const Key('skip_clear_row'),
-              height: 46,
-              child: Visibility(
-                visible: own.isNotEmpty,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                // 悬停/按压底色缩成一条带圆角的内缩条，上方与输入框留 8px、下方
-                // 与卡片底留 10px，既不贴住上一行，也不顶着卡片收尾。
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(LcbRadius.sm),
-                      onTap: editable ? () => onPicked(SkipOverride.none) : null,
-                      overlayColor: playerPanelInkOverlay,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.settings_backup_restore,
-                                size: 14,
+          ),
+          _StepRow(
+            prefix: 'intro',
+            label: '片头',
+            ownMs: own.introMs,
+            effectiveSeconds: effective.intro.inSeconds,
+            enabled: editable,
+            onPick: (ms) => onPicked(own.withIntro(ms)),
+          ),
+          const SizedBox(height: 6),
+          _StepRow(
+            prefix: 'outro',
+            label: '片尾',
+            ownMs: own.outroMs,
+            effectiveSeconds: effective.outro.inSeconds,
+            enabled: editable,
+            onPick: (ms) => onPicked(own.withOutro(ms)),
+          ),
+          // 高度始终预留：设了/清掉本剧覆盖时只切换显隐，面板整体高度不变，
+          // 不会因为这一行出现或消失而上下跳动。
+          SizedBox(
+            key: const Key('skip_clear_row'),
+            height: 46,
+            child: Visibility(
+              visible: own.isNotEmpty,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              // 悬停/按压底色缩成一条带圆角的内缩条，上方与输入框留 8px、下方
+              // 与卡片底留 10px，既不贴住上一行，也不顶着卡片收尾。
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(LcbRadius.sm),
+                    onTap: editable ? () => onPicked(SkipOverride.none) : null,
+                    overlayColor: playerPanelInkOverlay,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.settings_backup_restore,
+                              size: 14,
+                              color: editable
+                                  ? const Color(0xFF9A9AA2)
+                                  : const Color(0xFF6A6A70),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '清除本剧设置',
+                              style: TextStyle(
+                                fontSize: LcbType.caption,
                                 color: editable
                                     ? const Color(0xFF9A9AA2)
                                     : const Color(0xFF6A6A70),
                               ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '清除本剧设置',
-                                style: TextStyle(
-                                  fontSize: LcbType.caption,
-                                  color: editable
-                                      ? const Color(0xFF9A9AA2)
-                                      : const Color(0xFF6A6A70),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -178,8 +160,8 @@ class SkipPanel extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

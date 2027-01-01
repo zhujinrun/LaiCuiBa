@@ -66,7 +66,11 @@ class DanmakuPanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _PanelHeader(onClose: onClose),
+          PlayerPanelHeader(
+            title: '弹幕',
+            onClose: onClose,
+            closeKey: const Key('danmaku_panel_close'),
+          ),
           _SwitchRow(
             key: const Key('danmaku_switch_display'),
             label: '显示弹幕',
@@ -185,47 +189,6 @@ class DanmakuPanel extends StatelessWidget {
       level <= 0 ? '细' : (level >= 2 ? '粗' : '中等');
 
   static double _round1(double v) => (v * 10).round() / 10;
-}
-
-/// 面板标题栏：左「弹幕」，右圆形关闭钮。
-class _PanelHeader extends StatelessWidget {
-  const _PanelHeader({required this.onClose});
-
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 6, 10, 4),
-    child: Row(
-      children: [
-        const Expanded(
-          child: Text(
-            '弹幕',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        InkWell(
-          key: const Key('danmaku_panel_close'),
-          onTap: onClose,
-          overlayColor: playerPanelInkOverlay,
-          customBorder: const CircleBorder(),
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0x33FFFFFF)),
-            ),
-            child: const Icon(Icons.close, size: 15, color: Colors.white),
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 /// 「选择弹幕」入口行：主标题 + 当前状态副标题 + 右箭头（或加载转圈）。

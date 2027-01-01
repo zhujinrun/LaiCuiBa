@@ -96,6 +96,54 @@ final WidgetStateProperty<Color?> playerPanelInkOverlay =
   return null;
 });
 
+/// 居中设置面板的标题栏：左标题、右圆形关闭钮（弹幕 / 片头片尾共用）。
+class PlayerPanelHeader extends StatelessWidget {
+  const PlayerPanelHeader({
+    super.key,
+    required this.title,
+    required this.onClose,
+    this.closeKey,
+  });
+
+  final String title;
+  final VoidCallback onClose;
+  final Key? closeKey;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 10, 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        InkWell(
+          key: closeKey,
+          onTap: onClose,
+          overlayColor: playerPanelInkOverlay,
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0x33FFFFFF)),
+            ),
+            child: const Icon(Icons.close, size: 15, color: Colors.white),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// 面板里的小组标题（「线路」「画质」「字幕」…）。
 class PanelGroupHeader extends StatelessWidget {
   const PanelGroupHeader(this.text, {super.key});
