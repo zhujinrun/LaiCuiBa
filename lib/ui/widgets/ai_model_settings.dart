@@ -8,8 +8,8 @@
 /// 真功能：接口地址、模型、API Key、保存到 AppSettings；「保存并测试」真发
 /// 一次 chat/completions；三个净化开关与显示方式写真字段；原文语言、服务商、
 /// 翻译成选择写偏好；「清除 AI 整理缓存」真清 TitleCleanDisplay 内存缓存。
-/// 未接入项（保留资源大小 / 双语显示 / Py 源安全检测）保留原版设置项、真存
-/// 偏好，但点开关给诚实说明，不伪造已生效。
+/// 未接入项（双语显示 / Py 源安全检测）保留原版设置项、真存偏好，但点开关
+/// 给诚实说明，不伪造已生效。
 library;
 
 import 'dart:convert';
@@ -127,7 +127,7 @@ const aiTargetLanguages = [
 /// extra 里的偏好键。
 const aiProviderKey = 'aiProvider';
 const aiSourceLangKey = 'aiSourceLang';
-const aiKeepSizeKey = 'titleCleanKeepSize';
+const aiKeepSizeKey = TitleCleanDisplay.keepSizeExtraKey;
 const aiBilingualKey = 'aiBilingual';
 const aiPySafetyKey = 'pySourceSafetyCheck';
 
@@ -459,7 +459,7 @@ class _AiModelSettingsContentState extends State<AiModelSettingsContent> {
                 toggleValue: keepSize,
                 onToggle: (v) {
                   _saveExtra(aiKeepSizeKey, v);
-                  widget.onNotice('保留资源大小已${v ? '开启' : '关闭'}，这一项尚未接入');
+                  widget.onNotice('保留资源大小已${v ? '开启' : '关闭'}');
                 },
               ),
               const _Divider(),

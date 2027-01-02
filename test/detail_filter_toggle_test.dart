@@ -184,19 +184,62 @@ void main() {
     );
     await tester.pump();
 
-    // 总开关关闭：默认显示原集名（badge 取不到集号时按序号），按钮写「整理后」。
+    // 总开关关闭：默认显示原集名（宽屏直接显示源集名全文），按钮写「整理后」。
     expect(store.settings.titleCleanEnabled, isFalse);
     expect(find.text('整理后'), findsOneWidget);
-    expect(find.text('第1集'), findsOneWidget);
-    expect(find.text('S01E12'), findsNothing);
+    expect(find.text('生活%大 炸1季12'), findsOneWidget);
+    expect(find.text('生活%大 炸1季13'), findsOneWidget);
+    expect(find.text('第1集'), findsNothing);
 
     await tester.tap(find.text('整理后'));
     await tester.pump();
 
     // 手动切到整理后：走本地规则（有季集号 → SxxExx），按钮变回「原集名」。
     expect(find.text('原集名'), findsOneWidget);
-    expect(find.text('S01E12'), findsOneWidget);
-    expect(find.text('S01E13'), findsOneWidget);
-    expect(find.text('第1集'), findsNothing);
+    expect(find.text('生活大炸 S01E12'), findsOneWidget);
+    expect(find.text('生活大炸 S01E13'), findsOneWidget);
+    expect(find.text('生活%大 炸1季12'), findsNothing);
+  });
+
+  testWidgets('宽屏两态：原集名显示源文件名，整理后精简为集号+大小', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final store = await AppStore.load();
+    const raw1 =
+        'Liao.Zhai.2026.S01E01.2160p.WEB-DL.60fps.H.265.HDR.Vivid.AV3A5.1.4 [2.02GB]';
+    const raw2 =
+        'Liao.Zhai.2026.S01E02.2160p.WEB-DL.60fps.H.265.HDR.Vivid.AV3A5.1.4 [1.95GB]';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StoreScope(
+          store: store,
+          child: const DetailPage(
+            item: MediaItem(
+              id: 'detail-netdisk-names',
+              title: '新聊斋',
+              posterSeed: 1,
+              episodes: [raw1, raw2],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 原集名态：宽屏 chip 显示完整源文件名，主按钮也跟着用源名。
+    expect(find.text(raw1), findsOneWidget);
+    expect(find.text('继续 $raw1'), findsOneWidget);
+
+    await tester.tap(find.text('整理后'));
+    await tester.pump();
+
+    // 整理后态：去掉拼音文件名（剧名已在标题），只留 SxxExx 与源文件大小。
+    expect(find.text('S01E01 [2.02GB]'), findsOneWidget);
+    expect(find.text('S01E02 [1.95GB]'), findsOneWidget);
+    expect(find.text(raw1), findsNothing);
+    expect(find.text('继续 S01E01 [2.02GB]'), findsOneWidget);
   });
 }

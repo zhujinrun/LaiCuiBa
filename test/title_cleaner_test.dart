@@ -125,6 +125,47 @@ void main() {
     });
   });
 
+  group('TitleCleaner.cleanEpisode 网盘文件名', () {
+    const raw =
+        'Liao.Zhai.2026.S01E01.2160p.WEB-DL.60fps.H.265.HDR.Vivid.AV3A5.1.4 [2.02GB]';
+
+    test('网盘文件名只留季集号，按开关附上大小（不再重复剧名）', () {
+      expect(
+        TitleCleaner.cleanEpisode(raw, index: 0, keepSize: true),
+        'S01E01 [2.02GB]',
+      );
+      expect(
+        TitleCleaner.cleanEpisode(raw, index: 0),
+        'S01E01',
+      );
+    });
+
+    test('只要集数时不带标题与大小', () {
+      expect(
+        TitleCleaner.cleanEpisode(
+          raw,
+          index: 0,
+          onlyEpisodeNumber: true,
+          keepSize: true,
+        ),
+        '第1集',
+      );
+    });
+
+    test('普通中文集名保持原样', () {
+      expect(
+        TitleCleaner.cleanEpisode('第2集', index: 1, keepSize: true),
+        '第2集',
+      );
+    });
+
+    test('extractSize 取出并规范体积写法', () {
+      expect(TitleCleaner.extractSize(raw), '2.02GB');
+      expect(TitleCleaner.extractSize('[1.83 gb] 某剧'), '1.83GB');
+      expect(TitleCleaner.extractSize('第1集'), isNull);
+    });
+  });
+
   group('TitleCleaner.cleanTitle', () {
     test('搜索结果标题去掉码率标签', () {
       expect(

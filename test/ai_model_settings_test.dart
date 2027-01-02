@@ -133,12 +133,13 @@ void main() {
     expect(after.settings.aiModel, 'my-model');
   });
 
-  testWidgets('保留资源大小：保留设置项、存偏好、提示未接入', (tester) async {
+  testWidgets('保留资源大小：保存偏好并提示已生效', (tester) async {
     await _pumpApp(tester);
     await tester.ensureVisible(find.text('保留资源大小'));
     await tester.tap(find.text('保留资源大小'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('尚未接入'), findsOneWidget);
+    expect(find.textContaining('保留资源大小已关闭'), findsOneWidget);
+    expect(find.textContaining('尚未接入'), findsNothing);
     expect(_store(tester).settings.extra[aiKeepSizeKey], isFalse);
   });
 

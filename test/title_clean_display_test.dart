@@ -14,11 +14,13 @@ void main() {
     bool detail = true,
     bool search = true,
     String apiKey = '',
+    Map<String, dynamic> extra = const {},
   }) => AppSettings(
     titleCleanEnabled: enabled,
     titleCleanDetail: detail,
     titleCleanSearch: search,
     aiApiKey: apiKey,
+    extra: extra,
   );
 
   group('自动整理', () {
@@ -132,7 +134,6 @@ void main() {
           index: 0,
           episodeCount: 2,
           originalNames: false,
-          title: 'demo',
           manual: true,
         ),
         local,
@@ -145,10 +146,54 @@ void main() {
           index: 0,
           episodeCount: 2,
           originalNames: true,
-          title: 'demo',
           manual: false,
         ),
         raw,
+      );
+    });
+  });
+
+  group('整理后名称两态', () {
+    const raw =
+        'Liao.Zhai.2026.S01E01.2160p.WEB-DL.60fps.H.265.HDR.Vivid.AV3A5.1.4 [2.02GB]';
+
+    test('网盘文件名只留 SxxExx + 保留大小，不带剧名', () {
+      expect(
+        TitleCleanDisplay.episode(settings(), raw, index: 0),
+        'S01E01 [2.02GB]',
+      );
+    });
+
+    test('关掉保留资源大小时不附体积', () {
+      final s = settings(extra: {TitleCleanDisplay.keepSizeExtraKey: false});
+      expect(
+        TitleCleanDisplay.episode(s, raw, index: 0),
+        'S01E01',
+      );
+    });
+
+    test('原集名态返回源文件名，整理后态精简为集号 + 大小', () {
+      final s = settings(enabled: false);
+      expect(
+        TitleCleanDisplay.episodeForGrid(
+          s,
+          raw,
+          index: 0,
+          episodeCount: 2,
+          originalNames: true,
+        ),
+        raw,
+      );
+      expect(
+        TitleCleanDisplay.episodeForGrid(
+          s,
+          raw,
+          index: 0,
+          episodeCount: 2,
+          originalNames: false,
+          manual: true,
+        ),
+        'S01E01 [2.02GB]',
       );
     });
   });

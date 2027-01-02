@@ -203,16 +203,57 @@ class TitleCleaner {
     );
   }
 
+  /// 资源大小 token，如 `[2.02GB]` / `1.57 GB`。
+  static final RegExp _sizeToken = RegExp(
+    r'[\[【（(]?\s*(\d+(?:\.\d+)?)\s*(GB|MB|KB)\s*[\]】）)]?',
+    caseSensitive: false,
+  );
+
+  /// 从原始文件名取出资源大小，规范成 `2.02GB`；没有则返回 null。
+  static String? extractSize(String raw) {
+    final m = _sizeToken.firstMatch(raw);
+    if (m == null) return null;
+    return '${m.group(1)}${m.group(2)!.toUpperCase()}';
+  }
+
+  static final RegExp _fileNameExt = RegExp(
+    r'\.(?:mp4|mkv|avi|mov|ts|rmvb|flv|wmv|m4v)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _hasCjk = RegExp(r'[\u4e00-\u9fff]');
+  static final RegExp _hasLatin = RegExp(r'[A-Za-z]');
+
+  /// 原始集名是否网盘文件名式：带 SxxExx / 体积 / 扩展名，或纯拉丁串。
+  /// 这类名字里的「片名」只是拼音缩写或噪声，整理后要用详情页标题替换。
+  static bool looksLikeFileName(String raw) {
+    if (_sizeToken.hasMatch(raw)) return true;
+    if (_sxxexx.hasMatch(raw)) return true;
+    if (_fileNameExt.hasMatch(raw)) return true;
+    return !_hasCjk.hasMatch(raw) && _hasLatin.allMatches(raw).length >= 6;
+  }
+
   /// 集名净化：认出季集号并按 [onlyEpisodeNumber] 决定展示形态。
   /// 认不出集号时按 [index]（从 0 起）顺序对应，输出「第 N 集」。
+  ///
+  /// [raw] 是网盘文件名时（如 `Liao.Zhai.2026.S01E01... [2.02GB]`），片名只是
+  /// 拼音/噪声，详情页标题已有剧名，整理后只留规范季集号；[keepSize] 为真时
+  /// 再把源文件名里的体积附在末尾（`S01E01 [2.02GB]`）。
   static String cleanEpisode(
     String raw, {
     required int index,
     bool onlyEpisodeNumber = false,
+    bool keepSize = false,
   }) {
     final parsed = parse(raw);
     final ep = parsed.episode ?? index + 1;
     if (onlyEpisodeNumber) return '第$ep集';
+    if (looksLikeFileName(raw)) {
+      final tail = parsed.episode == null
+          ? '第$ep集'
+          : _compose('', parsed.season, ep);
+      final size = keepSize ? extractSize(raw) : null;
+      return size == null ? tail : '$tail [$size]';
+    }
     if (parsed.episode == null) {
       // 原标题没有集号：去掉噪声后按列表顺序补一个集号。
       final name = parsed.name;

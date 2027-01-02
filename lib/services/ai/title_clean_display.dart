@@ -101,6 +101,13 @@ class TitleCleanDisplay {
   static String filmOrEmpty(int episodeCount) =>
       episodeCount == 1 ? filmLabel : '';
 
+  /// 设置项「保留资源大小」的 extra 键（真实存盘位置，与旧设置页一致）。
+  static const keepSizeExtraKey = 'titleCleanKeepSize';
+
+  /// 整理后集名/标题末尾是否附上源文件体积（默认开）。
+  static bool keepSize(AppSettings s) =>
+      s.extra[keepSizeExtraKey] as bool? ?? true;
+
   /// 详情页选集列表的显示文案。
   /// [manual] 为 true 表示用户手动点 ⊕ 切到「整理后」：即使总开关或
   /// 「详情页集名净化」关着，也允许整理，但只走本地规则、不采用 AI 结果。
@@ -119,6 +126,7 @@ class TitleCleanDisplay {
       raw,
       index: index,
       onlyEpisodeNumber: s.titleCleanOnlyNumber,
+      keepSize: keepSize(s),
     );
   }
 
@@ -185,7 +193,6 @@ class TitleCleanDisplay {
     required int index,
     required int episodeCount,
     required bool originalNames,
-    required String title,
     List<String>? aiItems,
     bool manual = false,
   }) {

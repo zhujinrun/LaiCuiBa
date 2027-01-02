@@ -97,7 +97,6 @@ void main() {
           index: 0,
           episodeCount: count,
           originalNames: original,
-          title: 'Holy Father',
         );
 
     test('单集电影：整理后显示正片，原集名显示真实文件名（两边不同）', () {
