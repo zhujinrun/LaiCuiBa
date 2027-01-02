@@ -2997,9 +2997,7 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           if (_panel == _PlayerPanel.info)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: InfoPanel(
                 positions: widget.infoPositions,
                 onChanged: (value) =>
@@ -3007,6 +3005,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 miniProgress: widget.miniProgress,
                 onMiniProgress: (value) =>
                     widget.onMiniProgressChanged?.call(value),
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.danmaku)
