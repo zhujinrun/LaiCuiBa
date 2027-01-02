@@ -10,6 +10,17 @@ import 'title_cleaner.dart';
 /// - [live]：线路名短标签（线路1/2），同剧集走等宽。
 enum EpisodeKind { film, series, live }
 
+/// 搜索结果一行要显示的两段文字：片名与更新状态备注。
+/// [note] 为空表示没从标题里提取到状态，调用方继续显示源站 remarks。
+class SearchTitle {
+  const SearchTitle({required this.title, required this.note});
+
+  final String title;
+  final String note;
+
+  bool get hasNote => note.isNotEmpty;
+}
+
 /// 根据设置决定「显示层」的集名/标题净化。只改显示，不影响播放与续播。
 /// 本地规则同步生效（原版「本机整理」）；开了 AI 且配置就绪时，
 /// 由详情页调用 [primeEpisodes] 异步整理一次并写入内存缓存，整理完刷新显示。
@@ -230,10 +241,15 @@ class TitleCleanDisplay {
     return '第$ep集';
   }
 
-  /// 搜索结果标题。
-  static String searchTitle(AppSettings s, String raw) {
-    if (!searchEnabled(s)) return raw;
-    return TitleCleaner.cleanTitle(raw);
+  /// 搜索结果标题（只取片名）。
+  static String searchTitle(AppSettings s, String raw) => search(s, raw).title;
+
+  /// 搜索结果展示：片名 + 更新状态备注（只在开启搜索结果标题净化时整理；
+  /// 纯本地规则，不请求大模型）。
+  static SearchTitle search(AppSettings s, String raw) {
+    if (!searchEnabled(s)) return SearchTitle(title: raw, note: '');
+    final cleaned = TitleCleaner.cleanSearch(raw);
+    return SearchTitle(title: cleaned.title, note: cleaned.note);
   }
 
   /// 按字符数中间省略，用于宽度固定、不便做像素测量的行内文本。

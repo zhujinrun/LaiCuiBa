@@ -172,5 +172,17 @@ void main() {
         '某某电影',
       );
     });
+
+    test('搜索结果返回片名与更新状态备注', () {
+      const raw = '扫码【更新至第111集】某示例剧';
+      final off = TitleCleanDisplay.search(settings(enabled: false), raw);
+      expect(off.title, raw);
+      expect(off.hasNote, isFalse);
+
+      final on = TitleCleanDisplay.search(settings(), raw);
+      expect(on.title, '某示例剧');
+      expect(on.note, '更新至第111集');
+      expect(on.hasNote, isTrue);
+    });
   });
 }

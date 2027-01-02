@@ -79,6 +79,52 @@ void main() {
     });
   });
 
+  group('TitleCleaner.cleanSearch', () {
+    test('扫码/更新至标题整理成片名 + 更新状态', () {
+      final r = TitleCleaner.cleanSearch('扫码【更新至第111集】某示例剧');
+      expect(r.title, '某示例剧');
+      expect(r.note, '更新至第111集');
+    });
+
+    test('全集团提取为状态，推广词与标签被剔除', () {
+      final r = TitleCleaner.cleanSearch('某示例剧 全40集 夸克 1080P 蓝光');
+      expect(r.title, '某示例剧');
+      expect(r.note, '全40集');
+    });
+
+    test('去掉汉字间插入的符号', () {
+      final r = TitleCleaner.cleanSearch('生%活*大 爆*炸 更新至12集');
+      expect(r.title, '生活大爆炸');
+      expect(r.note, '更新至第12集');
+    });
+
+    test('季号保留在片名里，集号被去掉', () {
+      final r = TitleCleaner.cleanSearch('某示例剧 第2季 第12集 中字');
+      expect(r.title, '某示例剧 第2季');
+      expect(r.note, isEmpty);
+    });
+
+    test('年份、链接、扩展名与括号被去掉', () {
+      final r = TitleCleaner.cleanSearch(
+        '某示例剧 (2025) https://example.com/demo.mp4 完结',
+      );
+      expect(r.title, '某示例剧');
+      expect(r.note, isEmpty);
+    });
+
+    test('没有状态信息时 note 为空', () {
+      final r = TitleCleaner.cleanSearch('某示例电影 1080P 中字');
+      expect(r.title, '某示例电影');
+      expect(r.note, isEmpty);
+    });
+
+    test('全部清洗后为空时保留原标题', () {
+      final r = TitleCleaner.cleanSearch('更新至12集');
+      expect(r.title, '更新至12集');
+      expect(r.note, '更新至第12集');
+    });
+  });
+
   group('TitleCleaner.cleanTitle', () {
     test('搜索结果标题去掉码率标签', () {
       expect(
