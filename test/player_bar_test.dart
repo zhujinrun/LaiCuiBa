@@ -950,4 +950,83 @@ void main() {
     // 拖完菜单仍开着，方便继续调。
     expect(find.text('音量'), findsOneWidget);
   });
+
+  testWidgets('文字模式下播放控制键和音量键也切换为短标签，图标模式恢复圆形图标',
+      (tester) async {
+    await _wide(tester);
+    var back = 0;
+    var forward = 0;
+    var prev = 0;
+    var next = 0;
+    const transportKeys = [
+      'player-prev',
+      'player-back-10',
+      'player-play-pause',
+      'player-forward-10',
+      'player-next',
+    ];
+    const transportIcons = [
+      Icons.skip_previous,
+      Icons.replay_10,
+      Icons.pause,
+      Icons.forward_10,
+      Icons.skip_next,
+    ];
+    const transportLabels = ['上一集', '快退', '暂停', '快进', '下一集'];
+
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          onPrev: () => prev++,
+          onBack10: () => back++,
+          onForward10: () => forward++,
+          onNext: () => next++,
+        ),
+      ),
+    );
+    var lastLeft = double.negativeInfinity;
+    for (final key in transportKeys) {
+      final left = tester.getRect(find.byKey(ValueKey(key))).left;
+      expect(left, greaterThan(lastLeft), reason: '$key 顺序被改动了');
+      lastLeft = left;
+    }
+    for (final label in [...transportLabels, '音量']) {
+      expect(find.text(label), findsOneWidget, reason: '文字模式缺「$label」');
+    }
+    for (final icon in [...transportIcons, Icons.volume_up]) {
+      expect(find.byIcon(icon), findsNothing, reason: '文字模式不该画 $icon');
+    }
+    // 短标签不带 10，但鼠标悬停提示仍保留具体的 10 秒说明。
+    expect(find.byTooltip('快退 10 秒'), findsOneWidget);
+    expect(find.byTooltip('快进 10 秒'), findsOneWidget);
+    // 切换样式不改变点击行为。
+    await tester.tap(find.byKey(const ValueKey('player-prev')));
+    await tester.tap(find.byKey(const ValueKey('player-back-10')));
+    await tester.tap(find.byKey(const ValueKey('player-forward-10')));
+    await tester.tap(find.byKey(const ValueKey('player-next')));
+    expect([prev, back, forward, next], [1, 1, 1, 1]);
+
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          iconMode: true,
+          onPrev: () => prev++,
+          onBack10: () => back++,
+          onForward10: () => forward++,
+          onNext: () => next++,
+        ),
+      ),
+    );
+    for (final label in [...transportLabels, '音量']) {
+      expect(find.text(label), findsNothing, reason: '图标模式不该写「$label」');
+    }
+    for (final icon in [...transportIcons, Icons.volume_up]) {
+      expect(find.byIcon(icon), findsOneWidget, reason: '图标模式缺 $icon');
+    }
+    // 切集键用 skip_previous / skip_next，不占用顶栏片头片尾的图标。
+    for (final icon in [Icons.first_page, Icons.last_page]) {
+      expect(find.byIcon(icon), findsNothing, reason: '底栏不该用片头片尾图标 $icon');
+    }
+    expect(tester.takeException(), isNull);
+  });
 }

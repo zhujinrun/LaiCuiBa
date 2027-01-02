@@ -4251,7 +4251,7 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
     case 'diagnose':
       return (
         label: 'AI 诊断',
-        icon: Icons.medical_information,
+        icon: Icons.smart_toy,
         color: LcbColors.sysTeal,
       );
     case 'rate':
@@ -4277,7 +4277,11 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
     case 'cast':
       return (label: '投屏', icon: Icons.cast, color: LcbColors.sysIndigo);
     case 'episodes':
-      return (label: '选集', icon: Icons.list_alt, color: LcbColors.sysPurple);
+      return (
+        label: '选集',
+        icon: Icons.format_list_bulleted,
+        color: LcbColors.sysPurple,
+      );
     case 'mini':
       return (
         label: '画中画',

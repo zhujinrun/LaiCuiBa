@@ -2410,6 +2410,11 @@ void main() {
       findsNWidgets(top.length + bottom.length + hidden.length),
     );
     expect(find.byIcon(CupertinoIcons.chevron_forward), findsNothing);
+    // 编辑器里的图标与播放页真实按钮一致：AI 诊断 smart_toy、选集列表图标。
+    expect(find.byIcon(Icons.smart_toy), findsOneWidget);
+    expect(find.byIcon(Icons.format_list_bulleted), findsOneWidget);
+    expect(find.byIcon(Icons.medical_information), findsNothing);
+    expect(find.byIcon(Icons.list_alt), findsNothing);
 
     final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
     expect(store.settings.playerButtonLayout.isDefault, isTrue);

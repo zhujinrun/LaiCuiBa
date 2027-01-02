@@ -5,7 +5,7 @@ import 'package:lai_cui_ba/models/player_button_layout.dart';
 import 'package:lai_cui_ba/ui/pages/player_page.dart';
 
 /// 「播放页按钮样式」（player_buttons）必须覆盖顶栏操作按钮，不能只管底栏。
-/// 图标模式保持原版截图：MPV 文字 + 闪电 / |< / >> / >| / 评论 / 诊断图标；
+/// 图标模式保持原版截图：MPV 文字 + 闪电 / 片头 / 跳过 / 片尾 / 评论 / 诊断图标；
 /// 文字模式把这些按钮换成短标签，竖屏只剩「跳过片头片尾」也照样是文字。
 Widget _wrap(Widget child) => MaterialApp(
   home: Scaffold(backgroundColor: Colors.black, body: child),
@@ -57,13 +57,15 @@ PlayerTopBar _topBar({
 
 void main() {
   const labels = ['硬解', '片头', '跳过片头片尾', '片尾', '评论', 'AI 诊断'];
+  // 片头 / 片尾用 first_page / last_page，与底栏上一集 / 下一集的
+  // skip_previous / skip_next 区分开，避免两处图标长得一样。
   const icons = [
     Icons.bolt,
-    Icons.skip_previous,
+    Icons.first_page,
     Icons.fast_forward,
-    Icons.skip_next,
+    Icons.last_page,
     Icons.chat_bubble,
-    Icons.medical_information,
+    Icons.smart_toy,
   ];
 
   testWidgets('电脑端图标模式：原版 MPV 文字 + 一排图标', (tester) async {
@@ -73,6 +75,9 @@ void main() {
     expect(find.text('MPV'), findsOneWidget);
     for (final icon in icons) {
       expect(find.byIcon(icon), findsOneWidget, reason: '缺了图标 $icon');
+    }
+    for (final icon in [Icons.skip_previous, Icons.skip_next]) {
+      expect(find.byIcon(icon), findsNothing, reason: '顶栏不该复用切集图标 $icon');
     }
     for (final label in labels) {
       expect(find.text(label), findsNothing, reason: '图标模式不该再写「$label」');

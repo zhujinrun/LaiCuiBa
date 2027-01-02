@@ -3314,7 +3314,7 @@ class PlayerTopBar extends StatelessWidget {
         case 'intro':
           button = _TopIcon(
             key: const ValueKey('player-intro'),
-            icon: Icons.skip_previous,
+            icon: Icons.first_page,
             label: '片头',
             tooltip: '本剧片头：把当前点设为本剧片头',
             iconMode: iconMode,
@@ -3333,7 +3333,7 @@ class PlayerTopBar extends StatelessWidget {
         case 'outro':
           button = _TopIcon(
             key: const ValueKey('player-outro'),
-            icon: Icons.skip_next,
+            icon: Icons.last_page,
             label: '片尾',
             tooltip: '本剧片尾：把当前剩余设为本剧片尾',
             iconMode: iconMode,
@@ -3351,7 +3351,7 @@ class PlayerTopBar extends StatelessWidget {
         case 'diagnose':
           button = _TopIcon(
             key: const ValueKey('player-diagnose'),
-            icon: Icons.medical_information,
+            icon: Icons.smart_toy,
             label: 'AI 诊断',
             tooltip: 'AI 播放诊断',
             iconMode: iconMode,

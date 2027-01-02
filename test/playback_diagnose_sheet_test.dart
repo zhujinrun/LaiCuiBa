@@ -64,6 +64,7 @@ void main() {
     );
 
     expect(find.text('AI 播放诊断'), findsOneWidget);
+    expect(find.byIcon(Icons.smart_toy), findsOneWidget);
     final sheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
     expect(sheet.backgroundColor, LcbColors.card);
     expect(
