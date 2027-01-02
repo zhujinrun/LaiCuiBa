@@ -63,6 +63,68 @@ enum AspectMode {
   }
 }
 
+/// 一组画面调节预设：名字 + 亮/对/饱/色相/伽马五个量。
+///
+/// 内置三档对齐原版 BieCuiLe 1.1.9（臻彩 / 自然 / 动漫），只动亮度 / 对比度 /
+/// 饱和度，色相与伽马保持原始；「＋ 存为预设」存的是用户当前的一组值，名字
+/// 和五量一起记在设置里，长按可删。
+class PicturePreset {
+  const PicturePreset({
+    required this.name,
+    required this.adjust,
+    this.builtin = false,
+  });
+
+  final String name;
+  final PictureAdjust adjust;
+
+  /// 内置三档不能删；自定义预设长按可删。
+  final bool builtin;
+
+  /// 原版内置三档。
+  static const builtIns = <PicturePreset>[
+    PicturePreset(
+      name: '臻彩',
+      adjust: PictureAdjust(brightness: 1, contrast: 12, saturation: 26),
+      builtin: true,
+    ),
+    PicturePreset(
+      name: '自然',
+      adjust: PictureAdjust(contrast: 2, saturation: 2),
+      builtin: true,
+    ),
+    PicturePreset(
+      name: '动漫',
+      adjust: PictureAdjust(brightness: 2, contrast: 10, saturation: 24),
+      builtin: true,
+    ),
+  ];
+
+  /// 预设名称清洗：空名退回「未命名」（原版保存时也是这个默认名）。
+  static String cleanName(String? raw) {
+    final name = (raw ?? '').trim();
+    return name.isEmpty ? '未命名' : name;
+  }
+
+  Map<String, dynamic> toJson() => {'name': name, ...adjust.toJson()};
+
+  /// 读设置里存的预设列表；缺名字的条目按「未命名」处理，数值仍走 clamp。
+  static List<PicturePreset> listFromJson(List<Map<String, dynamic>> raw) => [
+    for (final item in raw)
+      PicturePreset(
+        name: cleanName(item['name'] is String ? item['name'] as String : null),
+        adjust: PictureAdjust.fromJson(item),
+      ),
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is PicturePreset && other.name == name && other.adjust == adjust;
+
+  @override
+  int get hashCode => Object.hash(name, adjust);
+}
+
 /// 播放页「画面调节」的五个量：亮度 / 对比度 / 饱和度 / 色相 / 伽马。
 ///
 /// 值域全部是**百分比**，0 = 原始画面（原版文案「0% 是原始画面；这里的亮度

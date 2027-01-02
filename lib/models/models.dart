@@ -1686,6 +1686,9 @@ class AppSettings {
     this.aspectFit = 'fit',
     this.playerOrientation = 'auto',
     this.pictureAdjust = const {},
+    this.anime4kEnabled = false,
+    this.letterboxBlur = false,
+    this.picturePresets = const [],
     this.playerInfoFields = '',
     this.playLines = const {},
     this.infoPositions = const {},
@@ -1868,6 +1871,16 @@ class AppSettings {
   /// 值域 -100..100，缺省 = 原始画面。语义在 `services/picture.dart` 的
   /// `PictureAdjust`，模型层只存原始 JSON。
   final Map<String, int> pictureAdjust;
+
+  /// 播放页「Anime4K 增强」开关（MPV glsl-shaders 挂内置 CNN x2 着色器）。
+  final bool anime4kEnabled;
+
+  /// 播放页「黑边虚化」开关：比例对不上时用模糊的画面填满黑边。
+  final bool letterboxBlur;
+
+  /// 用户自己保存的画面调节预设（`[{name, brightness, contrast, saturation,
+  /// hue, gamma}]`）。内置三档在 `PicturePreset.builtIns`，不存这里。
+  final List<Map<String, dynamic>> picturePresets;
 
   /// 播放页常驻信息浮层要显示哪些信息（`resolution` / `frameRate` /
   /// `bitrate`），逗号分隔、按此顺序排列。空串 = 不显示浮层。语义在
@@ -2073,6 +2086,9 @@ class AppSettings {
     String? aspectFit,
     String? playerOrientation,
     Map<String, int>? pictureAdjust,
+    bool? anime4kEnabled,
+    bool? letterboxBlur,
+    List<Map<String, dynamic>>? picturePresets,
     String? playerInfoFields,
     Map<String, String>? playLines,
     Map<String, String>? infoPositions,
@@ -2189,6 +2205,9 @@ class AppSettings {
       aspectFit: aspectFit ?? this.aspectFit,
       playerOrientation: playerOrientation ?? this.playerOrientation,
       pictureAdjust: pictureAdjust ?? this.pictureAdjust,
+      anime4kEnabled: anime4kEnabled ?? this.anime4kEnabled,
+      letterboxBlur: letterboxBlur ?? this.letterboxBlur,
+      picturePresets: picturePresets ?? this.picturePresets,
       playerInfoFields: playerInfoFields ?? this.playerInfoFields,
       playLines: playLines ?? this.playLines,
       infoPositions: infoPositions ?? this.infoPositions,
@@ -2304,6 +2323,11 @@ class AppSettings {
     'aspectFit': aspectFit,
     'playerOrientation': playerOrientation,
     'pictureAdjust': pictureAdjust,
+    'anime4kEnabled': anime4kEnabled,
+    'letterboxBlur': letterboxBlur,
+    'picturePresets': [
+      for (final preset in picturePresets) Map<String, dynamic>.from(preset),
+    ],
     'playerInfoFields': playerInfoFields,
     'playLines': playLines,
     'infoPositions': infoPositions,
@@ -2467,6 +2491,12 @@ class AppSettings {
       aspectFit: pop('aspectFit', 'fit'),
       playerOrientation: pop('playerOrientation', 'auto'),
       pictureAdjust: _readIntMap(extra.remove('pictureAdjust')),
+      anime4kEnabled: pop('anime4kEnabled', false),
+      letterboxBlur: pop('letterboxBlur', false),
+      picturePresets: [
+        for (final raw in (extra.remove('picturePresets') as List?) ?? const [])
+          if (raw is Map) Map<String, dynamic>.from(raw),
+      ],
       playerInfoFields: pop('playerInfoFields', ''),
       playLines: _readStringMap(extra.remove('playLines')),
       infoPositions: _readStringMap(extra.remove('infoPositions')),

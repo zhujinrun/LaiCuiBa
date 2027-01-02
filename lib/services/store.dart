@@ -1500,6 +1500,34 @@ class AppStore extends ChangeNotifier
     await updateSettings(_settings.copyWith(pictureAdjust: adjust.toJson()));
   }
 
+  /// 播放页「Anime4K 增强」开关，跨会话沿用。
+  bool get anime4kEnabled => _settings.anime4kEnabled;
+
+  Future<void> saveAnime4kEnabled(bool value) async {
+    if (_settings.anime4kEnabled == value) return;
+    await updateSettings(_settings.copyWith(anime4kEnabled: value));
+  }
+
+  /// 播放页「黑边虚化」开关，跨会话沿用。
+  bool get letterboxBlur => _settings.letterboxBlur;
+
+  Future<void> saveLetterboxBlur(bool value) async {
+    if (_settings.letterboxBlur == value) return;
+    await updateSettings(_settings.copyWith(letterboxBlur: value));
+  }
+
+  /// 用户自己保存的画面调节预设（内置三档不在这里）。
+  List<PicturePreset> get picturePresets =>
+      PicturePreset.listFromJson(_settings.picturePresets);
+
+  Future<void> savePicturePresets(List<PicturePreset> presets) async {
+    await updateSettings(
+      _settings.copyWith(
+        picturePresets: [for (final preset in presets) preset.toJson()],
+      ),
+    );
+  }
+
   /// 播放页常驻信息浮层要显示的信息短码（有序），空列表 = 不显示浮层。
   List<PlayerInfoField> get playerInfoFields =>
       PlayerInfoField.parseList(_settings.playerInfoFields);

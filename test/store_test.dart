@@ -327,6 +327,27 @@ void main() {
       expect(clamped.pictureAdjust['brightness'], 100);
     });
 
+    test('anime4k, letterboxBlur and picturePresets round-trip with defaults', () {
+      final defaults = AppSettings.fromJson({});
+      expect(defaults.anime4kEnabled, isFalse);
+      expect(defaults.letterboxBlur, isFalse);
+      expect(defaults.picturePresets, isEmpty);
+
+      final s = AppSettings.fromJson({
+        'anime4kEnabled': true,
+        'letterboxBlur': true,
+        'picturePresets': [
+          {'name': '夜间', 'contrast': 9, 'gamma': 4},
+        ],
+      });
+      final back = AppSettings.fromJson(s.toJson());
+      expect(back.anime4kEnabled, isTrue);
+      expect(back.letterboxBlur, isTrue);
+      expect(back.picturePresets, [
+        {'name': '夜间', 'contrast': 9, 'gamma': 4},
+      ]);
+    });
+
     test('playerOrientation round-trips and defaults to auto', () {
       final s = AppSettings.fromJson({'playerOrientation': 'landscape'});
       expect(s.playerOrientation, 'landscape');
@@ -901,6 +922,31 @@ void main() {
       final reloaded = await AppStore.load();
       expect(reloaded.aspectFit, 'fitWidth');
       expect(reloaded.pictureAdjust.brightness, -30);
+    });
+
+    test('saveAnime4kEnabled, saveLetterboxBlur and savePicturePresets persist',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await AppStore.load();
+      expect(store.anime4kEnabled, isFalse);
+      expect(store.letterboxBlur, isFalse);
+      expect(store.picturePresets, isEmpty);
+
+      await store.saveAnime4kEnabled(true);
+      await store.saveLetterboxBlur(true);
+      await store.savePicturePresets(const [
+        PicturePreset(name: '夜间', adjust: PictureAdjust(contrast: 9)),
+      ]);
+      expect(store.anime4kEnabled, isTrue);
+      expect(store.letterboxBlur, isTrue);
+      expect(store.picturePresets.single.name, '夜间');
+      expect(store.picturePresets.single.adjust.contrast, 9);
+
+      final reloaded = await AppStore.load();
+      expect(reloaded.anime4kEnabled, isTrue);
+      expect(reloaded.letterboxBlur, isTrue);
+      expect(reloaded.picturePresets.single.name, '夜间');
+      expect(reloaded.picturePresets.single.adjust.contrast, 9);
     });
 
     test('savePlayerOrientation remembers across a reload', () async {

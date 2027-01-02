@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -24,6 +25,7 @@ import '../../services/playback_clock.dart';
 import '../../services/picture.dart';
 import '../../services/player_orientation.dart';
 import '../../services/player_info.dart';
+import '../../services/player/anime4k_shader.dart';
 import '../../services/player/boss_key.dart';
 import '../../services/player/gesture_position.dart';
 import '../../services/player/keyboard_shortcuts.dart';
@@ -215,6 +217,64 @@ Size playerVideoFrame(AspectMode mode, Size screen) {
 BoxFit playerVideoBoxFit(AspectMode mode) =>
     mode.ratio != null ? BoxFit.fill : mode.boxFit;
 
+/// 「黑边虚化」的背景层：拿同一路视频纹理放大铺满整屏再模糊，垫在主画面
+/// 下面。比例对不上时（自适应留黑边 / 固定比例只占中间一块），透出来的就是
+/// 这层虚化画面；主画面铺满时它被完全盖住，不影响画面。
+///
+/// 直接读 `VideoController.id / rect` 自己铺 `Texture`，不再套一个 `Video`
+/// 组件：`Video` 会再挂一套字幕层与常亮锁，而且黑边处它自己的底色不透明，
+/// 透不出下面这层。
+class _LetterboxBlurBackdrop extends StatelessWidget {
+  const _LetterboxBlurBackdrop({required this.controller});
+
+  final VideoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ClipRect(
+        child: Transform.scale(
+          // 模糊会把边缘吃掉一圈；放大一点把透明边推到屏外，四边不留暗边。
+          scale: 1.18,
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: 28,
+              sigmaY: 28,
+              tileMode: TileMode.decal,
+            ),
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: ValueListenableBuilder<Rect?>(
+                valueListenable: controller.rect,
+                builder: (context, rect, _) => ValueListenableBuilder<int?>(
+                  valueListenable: controller.id,
+                  builder: (context, id, _) {
+                    if (id == null ||
+                        rect == null ||
+                        rect.width <= 1 ||
+                        rect.height <= 1) {
+                      return const SizedBox.shrink();
+                    }
+                    return SizedBox(
+                      width: rect.width,
+                      height: rect.height,
+                      child: Texture(
+                        textureId: id,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 播放页 — 全屏视频播放。
 ///
 /// Renders the video through media_kit's libmpv backend and paints a minimal
@@ -259,9 +319,15 @@ class PlayerPage extends StatefulWidget {
     this.aspectFit = 'fit',
     this.playerOrientation = 'auto',
     this.pictureAdjust = PictureAdjust.none,
+    this.picturePresets = const [],
+    this.anime4k = false,
+    this.letterboxBlur = false,
     this.onAspectFit,
     this.onPlayerOrientation,
     this.onPictureAdjust,
+    this.onPicturePresetsChanged,
+    this.onAnime4kChanged,
+    this.onLetterboxBlurChanged,
     this.infoFields = const [],
     this.miniProgress = false,
     this.infoPositions = const {},
@@ -418,12 +484,22 @@ class PlayerPage extends StatefulWidget {
   /// 画面调节五个量的当前值（亮度/对比度/饱和度/色相/伽马），值域 -100..100。
   final PictureAdjust pictureAdjust;
 
+  /// 用户自己保存的画面调节预设（内置三档在 [PicturePreset.builtIns]）。
+  final List<PicturePreset> picturePresets;
+
+  /// 「Anime4K 增强」与「黑边虚化」两个效果开关的当前值。
+  final bool anime4k;
+  final bool letterboxBlur;
+
   /// 改画面比例 / 调节时通知上层持久化。
   final ValueChanged<String>? onAspectFit;
 
   /// 屏幕方向档位变化时回调上层持久化。
   final ValueChanged<String>? onPlayerOrientation;
   final ValueChanged<PictureAdjust>? onPictureAdjust;
+  final ValueChanged<List<PicturePreset>>? onPicturePresetsChanged;
+  final ValueChanged<bool>? onAnime4kChanged;
+  final ValueChanged<bool>? onLetterboxBlurChanged;
 
   /// 常驻信息浮层要显示的信息（有序）。空 = 不显示。这些信息来自 mpv 内核，
   /// 帧率/码率拿不到时显示 `--`（原版 ExoPlayer 也是这么处理的）。
@@ -717,6 +793,9 @@ class _PlayerPageState extends State<PlayerPage> {
   late PlayerOrientationMode _orientation =
       PlayerOrientationMode.parse(widget.playerOrientation);
   late PictureAdjust _adjust = widget.pictureAdjust;
+  late List<PicturePreset> _presets = widget.picturePresets;
+  late bool _anime4k = widget.anime4k;
+  late bool _letterboxBlur = widget.letterboxBlur;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -1484,6 +1563,13 @@ class _PlayerPageState extends State<PlayerPage> {
       await _applyDecoder();
       await _applyMpvKernelSettings();
       await _applySubtitleStyleToMpv();
+      // 上次存的画面调节 / Anime4K 也一起还原到画面上；图形后端启用不了
+      // Anime4K 时把开关退回关，不假装已经开上。
+      await _sendAdjustToMpv(_adjust);
+      if (_anime4k && !await _applyAnime4k()) {
+        if (mounted) setState(() => _anime4k = false);
+        widget.onAnime4kChanged?.call(false);
+      }
       await _player.setVolume(widget.initialVolume.toDouble());
       // 旧的连续滑块可能把 1.38x 写进默认倍速，开播时吸附到最近的固定档。
       await _player.setRate(snapPlaybackRate(widget.initialRate));
@@ -1996,24 +2082,74 @@ class _PlayerPageState extends State<PlayerPage> {
     unawaited(_applyOrientation());
   }
 
-  /// 画面调节变了：先下发 mpv 属性（亮度等），再通知上层持久化。
-  ///
-  /// 每个量都对应一个 mpv 属性（`brightness` / `contrast` / `saturation` /
-  /// `hue` / `gamma`），`no` 之外的数值直接 set。gamma 用 `gamma` 属性（mpv
-  /// 原生，0 为原始），不套 eq 滤镜字符串——这样恢复默认也简单。
-  void _applyAdjust(PictureAdjust next) {
-    setState(() => _adjust = next);
+  /// 把一组画面调节值写给 mpv（`brightness` / `contrast` / `saturation` /
+  /// `hue` / `gamma` 五个属性，-100..100，0 为原始）。gamma 用 `gamma` 属性
+  /// （mpv 原生，0 为原始），不套 eq 滤镜字符串——这样恢复默认也简单。
+  Future<void> _sendAdjustToMpv(PictureAdjust adjust) async {
     final platform = _player.platform;
-    if (platform is NativePlayer) {
-      for (final (prop, value) in next.mpvProperties) {
-        unawaited(
-          platform.command(['set', prop, '$value']).catchError((Object e) {
-            debugPrint('LcbPlayer: set $prop failed: $e');
-          }),
-        );
+    if (platform is! NativePlayer) return;
+    for (final (prop, value) in adjust.mpvProperties) {
+      try {
+        await platform.setProperty(prop, '$value');
+      } catch (e) {
+        debugPrint('LcbPlayer: set $prop failed: $e');
       }
     }
+  }
+
+  /// 画面调节变了：先下发 mpv 属性（亮度等），再通知上层持久化。
+  void _applyAdjust(PictureAdjust next) {
+    setState(() => _adjust = next);
+    unawaited(_sendAdjustToMpv(next));
     widget.onPictureAdjust?.call(next);
+  }
+
+  /// 预设列表变了（保存 / 长按删除）：刷新面板并通知上层持久化。
+  void _setPresets(List<PicturePreset> next) {
+    setState(() => _presets = next);
+    widget.onPicturePresetsChanged?.call(next);
+  }
+
+  /// 把当前 Anime4K 开关同步给 mpv：开着用 `glsl-shaders` 挂内置着色器，
+  /// 关着清空。返回是否真的生效；`mpv_set_property_string` 不回报错码，所以
+  /// 挂上后回读一次属性确认图形后端收下了，收不下由调用方提示并未启用。
+  Future<bool> _applyAnime4k() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return false;
+    if (!_anime4k) {
+      try {
+        await platform.setProperty('glsl-shaders', '');
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    final path = await Anime4kShaderStore.ensureFile();
+    if (path == null) return false;
+    try {
+      await platform.setProperty('glsl-shaders', path);
+      final applied = await platform.getProperty('glsl-shaders');
+      return applied.contains(Anime4kShaderStore.fileName);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 切「Anime4K 增强」：生效才把开关留在开上；启用不了就退回关并如实提示。
+  Future<void> _toggleAnime4k(bool next) async {
+    setState(() => _anime4k = next);
+    final ok = await _applyAnime4k();
+    if (!ok) {
+      if (mounted) setState(() => _anime4k = false);
+      _showNotice('当前 MPV 图形后端无法启用 Anime4K');
+    }
+    widget.onAnime4kChanged?.call(_anime4k);
+  }
+
+  /// 「黑边虚化」是纯 Flutter 合成层，开关只改本地状态并通知上层持久化。
+  void _setLetterboxBlur(bool next) {
+    setState(() => _letterboxBlur = next);
+    widget.onLetterboxBlurChanged?.call(next);
   }
 
   /// 读一次帧率 / 码率，喂给常驻信息浮层。
@@ -2521,6 +2657,12 @@ class _PlayerPageState extends State<PlayerPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
+          // 黑边虚化：主画面下面垫一层同一路视频，放大铺满整屏并模糊；比例
+          // 对不上留下来的黑边（含固定比例画框外的区域）就被虚化画面填上。
+          if (_letterboxBlur)
+            Positioned.fill(
+              child: _LetterboxBlurBackdrop(controller: _controller),
+            ),
           Center(
             child: SizedBox(
               width: videoFrame.width,
@@ -2529,6 +2671,8 @@ class _PlayerPageState extends State<PlayerPage> {
                 controller: _controller,
                 controls: NoVideoControls,
                 fit: playerVideoBoxFit(aspect),
+                // 虚化开着时把 Video 自己的黑底让出来，黑边才能透出后面那层。
+                fill: _letterboxBlur ? Colors.transparent : Colors.black,
                 subtitleViewConfiguration: LcbSubtitleStyle.ofStyle(
                   widget.subtitleSize,
                   widget.subtitleStyle,
@@ -2960,12 +3104,17 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           if (_panel == _PlayerPanel.picture)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: PicturePanel(
                 adjust: _adjust,
                 onAdjust: _applyAdjust,
+                onClose: () => setState(() => _panel = null),
+                presets: _presets,
+                onPresetsChanged: _setPresets,
+                anime4k: _anime4k,
+                onAnime4k: _toggleAnime4k,
+                letterboxBlur: _letterboxBlur,
+                onLetterboxBlur: _setLetterboxBlur,
               ),
             ),
           if (_panel == _PlayerPanel.episodes)

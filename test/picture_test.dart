@@ -122,4 +122,45 @@ void main() {
       ]);
     });
   });
+
+  group('PicturePreset', () {
+    test('builtIns carry the original three presets and their values', () {
+      expect(PicturePreset.builtIns.map((p) => p.name), ['臻彩', '自然', '动漫']);
+      expect(PicturePreset.builtIns.every((p) => p.builtin), isTrue);
+      expect(
+        PicturePreset.builtIns[0].adjust,
+        const PictureAdjust(brightness: 1, contrast: 12, saturation: 26),
+      );
+      expect(
+        PicturePreset.builtIns[1].adjust,
+        const PictureAdjust(contrast: 2, saturation: 2),
+      );
+      expect(
+        PicturePreset.builtIns[2].adjust,
+        const PictureAdjust(brightness: 2, contrast: 10, saturation: 24),
+      );
+    });
+
+    test('toJson / listFromJson round-trips custom presets', () {
+      const saved = [
+        PicturePreset(
+          name: '夜间',
+          adjust: PictureAdjust(brightness: -12, gamma: 8),
+        ),
+      ];
+      final raw = [for (final p in saved) p.toJson()];
+      expect(PicturePreset.listFromJson(raw), saved);
+      expect(PicturePreset.listFromJson(raw).single.builtin, isFalse);
+    });
+
+    test('blank names fall back to 未命名 and values clamp', () {
+      final list = PicturePreset.listFromJson([
+        {'brightness': 500},
+      ]);
+      expect(list.single.name, '未命名');
+      expect(list.single.adjust.brightness, 100);
+      expect(PicturePreset.cleanName('  '), '未命名');
+      expect(PicturePreset.cleanName(' 夜间 '), '夜间');
+    });
+  });
 }
