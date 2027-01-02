@@ -1684,6 +1684,7 @@ class AppSettings {
     this.playerVolume = 100,
     this.playerRate = 1.0,
     this.aspectFit = 'fit',
+    this.playerOrientation = 'auto',
     this.pictureAdjust = const {},
     this.playerInfoFields = '',
     this.playLines = const {},
@@ -1853,9 +1854,15 @@ class AppSettings {
   final int playerVolume;
   final double playerRate;
 
-  /// 画面比例短码（`fit` / `stretch` / `fill` / `fitWidth` / `fitHeight` /
-  /// `crop`）。语义在 `services/picture.dart` 的 `AspectMode`，模型层只存短码。
+  /// 画面比例短码（`fit` / `fill` / `stretch` / `fitHeight` / `fitWidth` /
+  /// `ratio16x9` / `ratio4x3` / `ratio1x1` / `ratio9x16`）。语义在
+  /// `services/picture.dart` 的 `AspectMode`，模型层只存短码。
   final String aspectFit;
+
+  /// 播放页屏幕方向短码（`auto` / `landscape` / `portrait` /
+  /// `followPhone`）。语义在 `services/player_orientation.dart` 的
+  /// `PlayerOrientationMode`。
+  final String playerOrientation;
 
   /// 画面调节五个量（亮度/对比度/饱和度/色相/伽马），`{'brightness': -20}`，
   /// 值域 -100..100，缺省 = 原始画面。语义在 `services/picture.dart` 的
@@ -2064,6 +2071,7 @@ class AppSettings {
     int? playerVolume,
     double? playerRate,
     String? aspectFit,
+    String? playerOrientation,
     Map<String, int>? pictureAdjust,
     String? playerInfoFields,
     Map<String, String>? playLines,
@@ -2179,6 +2187,7 @@ class AppSettings {
       playerVolume: playerVolume ?? this.playerVolume,
       playerRate: playerRate ?? this.playerRate,
       aspectFit: aspectFit ?? this.aspectFit,
+      playerOrientation: playerOrientation ?? this.playerOrientation,
       pictureAdjust: pictureAdjust ?? this.pictureAdjust,
       playerInfoFields: playerInfoFields ?? this.playerInfoFields,
       playLines: playLines ?? this.playLines,
@@ -2293,6 +2302,7 @@ class AppSettings {
     'playerVolume': playerVolume,
     'playerRate': playerRate,
     'aspectFit': aspectFit,
+    'playerOrientation': playerOrientation,
     'pictureAdjust': pictureAdjust,
     'playerInfoFields': playerInfoFields,
     'playLines': playLines,
@@ -2455,6 +2465,7 @@ class AppSettings {
       playerVolume: pop('playerVolume', 100),
       playerRate: pop('playerRate', 1.0),
       aspectFit: pop('aspectFit', 'fit'),
+      playerOrientation: pop('playerOrientation', 'auto'),
       pictureAdjust: _readIntMap(extra.remove('pictureAdjust')),
       playerInfoFields: pop('playerInfoFields', ''),
       playLines: _readStringMap(extra.remove('playLines')),

@@ -1,24 +1,45 @@
 import 'package:flutter/rendering.dart' show BoxFit;
 
-/// 播放页「画面比例」档位，对齐原版 BieCuiLe 的六档。
+/// 播放页「画面比例」档位，对齐原版 BieCuiLe 1.1.9 的九档。
 ///
 /// 短码存进 [AppSettings]（`aspectFit`），BoxFit 是渲染值，标签与说明是面板
-/// 文案。原版六档原文（app.so UTF-16LE）：
-///   原始比例 = 保持视频原始比例，完整显示画面
+/// 文案。原版九档原文（app.so UTF-16LE）：
+///   自适应 = 保持视频原始比例，完整显示画面
+///   裁剪铺满 = 保持原始比例铺满屏幕，边缘可能被裁掉
 ///   拉伸全屏 = 拉伸到屏幕边缘，不保留原始比例
-///   拉伸铺满 = 保持原始比例铺满屏幕，边缘可能被裁掉
-///   宽度拉伸 = 宽度铺满，高度等比放大，超出部分裁掉
 ///   高度拉伸 = 高度铺满，宽度等比放大，超出部分裁掉
-///   裁剪铺满 = 按短边铺满后居中裁剪
+///   宽度拉伸 = 宽度铺满，高度等比放大，超出部分裁掉
+///   16:9 / 4:3 / 1:1 / 9:16 = 强制使用 X 画面比例（[ratio] 非空）
 enum AspectMode {
-  fit('fit', '自适应', '保持视频原始比例，完整显示画面', BoxFit.contain),
-  stretch('stretch', '拉伸全屏', '拉伸到屏幕边缘，不保留原始比例', BoxFit.fill),
-  fill('fill', '裁剪铺满', '保持原始比例铺满屏幕，边缘可能被裁掉', BoxFit.cover),
-  fitWidth('fitWidth', '宽度拉伸', '宽度铺满，高度等比放大，超出部分裁掉', BoxFit.fitWidth),
-  fitHeight('fitHeight', '高度拉伸', '高度铺满，宽度等比放大，超出部分裁掉', BoxFit.fitHeight),
-  crop('crop', '居中裁剪', '按短边铺满后居中裁剪', BoxFit.cover);
+  fit('fit', '自适应', '保持视频原始比例，完整显示画面', BoxFit.contain, null),
+  fill('fill', '裁剪铺满', '保持原始比例铺满屏幕，边缘可能被裁掉', BoxFit.cover, null),
+  stretch('stretch', '拉伸全屏', '拉伸到屏幕边缘，不保留原始比例', BoxFit.fill, null),
+  fitHeight(
+    'fitHeight',
+    '高度拉伸',
+    '高度铺满，宽度等比放大，超出部分裁掉',
+    BoxFit.fitHeight,
+    null,
+  ),
+  fitWidth(
+    'fitWidth',
+    '宽度拉伸',
+    '宽度铺满，高度等比放大，超出部分裁掉',
+    BoxFit.fitWidth,
+    null,
+  ),
+  ratio16x9('ratio16x9', '16:9', '强制使用 16:9 画面比例', BoxFit.contain, 16 / 9),
+  ratio4x3('ratio4x3', '4:3', '强制使用 4:3 画面比例', BoxFit.contain, 4 / 3),
+  ratio1x1('ratio1x1', '1:1', '强制使用 1:1 画面比例', BoxFit.contain, 1),
+  ratio9x16('ratio9x16', '9:16', '强制使用 9:16 画面比例', BoxFit.contain, 9 / 16);
 
-  const AspectMode(this.slug, this.label, this.description, this.boxFit);
+  const AspectMode(
+    this.slug,
+    this.label,
+    this.description,
+    this.boxFit,
+    this.ratio,
+  );
 
   /// 存进设置的短码。
   final String slug;
@@ -27,10 +48,16 @@ enum AspectMode {
   final String description;
   final BoxFit boxFit;
 
-  /// 从短码还原。认不出退回原始比例，写坏一个偏好不该拖垮播放页。
+  /// 固定比例档位的画面宽高比；非固定比例档为 null。
+  final double? ratio;
+
+  /// 从短码还原。认不出退回自适应，写坏一个偏好不该拖垮播放页。
+  /// 旧版存过的 `crop` 与 `fill` 同为 BoxFit.cover，按 `fill` 兼容。
   static AspectMode parse(String? slug) {
+    final value = slug?.trim() ?? '';
+    if (value == 'crop') return AspectMode.fill;
     for (final m in AspectMode.values) {
-      if (m.slug == slug) return m;
+      if (m.slug == value) return m;
     }
     return AspectMode.fit;
   }

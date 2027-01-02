@@ -8,6 +8,7 @@ import 'package:lai_cui_ba/models/models.dart';
 import 'package:lai_cui_ba/services/danmaku/danmaku_api.dart';
 import 'package:lai_cui_ba/services/playback_clock.dart';
 import 'package:lai_cui_ba/services/picture.dart';
+import 'package:lai_cui_ba/services/player_orientation.dart';
 import 'package:lai_cui_ba/services/player_info.dart';
 import 'package:lai_cui_ba/services/script_runtime.dart';
 import 'package:lai_cui_ba/services/skip_rule.dart';
@@ -324,6 +325,14 @@ void main() {
         'pictureAdjust': {'brightness': 500},
       });
       expect(clamped.pictureAdjust['brightness'], 100);
+    });
+
+    test('playerOrientation round-trips and defaults to auto', () {
+      final s = AppSettings.fromJson({'playerOrientation': 'landscape'});
+      expect(s.playerOrientation, 'landscape');
+      final back = AppSettings.fromJson(s.toJson());
+      expect(back.playerOrientation, 'landscape');
+      expect(AppSettings.fromJson({}).playerOrientation, 'auto');
     });
 
     test('playerInfoFields and miniProgress round-trip', () {
@@ -892,6 +901,18 @@ void main() {
       final reloaded = await AppStore.load();
       expect(reloaded.aspectFit, 'fitWidth');
       expect(reloaded.pictureAdjust.brightness, -30);
+    });
+
+    test('savePlayerOrientation remembers across a reload', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await AppStore.load();
+      expect(store.playerOrientation, PlayerOrientationMode.auto);
+
+      await store.savePlayerOrientation('followPhone');
+      expect(store.playerOrientation, PlayerOrientationMode.followPhone);
+
+      final reloaded = await AppStore.load();
+      expect(reloaded.playerOrientation, PlayerOrientationMode.followPhone);
     });
 
     test('playerInfoFields and miniProgress remember across a reload', () async {

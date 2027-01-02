@@ -45,6 +45,7 @@ import 'history_sync.dart';
 import 'home_feed_cache.dart';
 import 'media_mount.dart';
 import 'picture.dart';
+import 'player_orientation.dart';
 import 'play_target.dart';
 import 'short_drama_follow.dart';
 import 'player_info.dart';
@@ -1475,6 +1476,16 @@ class AppStore extends ChangeNotifier
   Future<void> saveAspectFit(String slug) async {
     if (slug == _settings.aspectFit) return;
     await updateSettings(_settings.copyWith(aspectFit: slug));
+  }
+
+  /// 播放页屏幕方向短码，`PlayerOrientationMode.slug`。认不出退回 `auto`。
+  PlayerOrientationMode get playerOrientation =>
+      PlayerOrientationMode.parse(_settings.playerOrientation);
+
+  /// 记住屏幕方向档位，跨会话沿用（和画面比例一样全局一档）。
+  Future<void> savePlayerOrientation(String slug) async {
+    if (slug == _settings.playerOrientation) return;
+    await updateSettings(_settings.copyWith(playerOrientation: slug));
   }
 
   /// 画面调节五个量（亮度/对比度/饱和度/色相/伽马），值域 -100..100。

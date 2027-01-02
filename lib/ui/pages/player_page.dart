@@ -22,6 +22,7 @@ import '../../services/danmaku/source_danmaku.dart';
 import '../../services/hls_clean_proxy.dart';
 import '../../services/playback_clock.dart';
 import '../../services/picture.dart';
+import '../../services/player_orientation.dart';
 import '../../services/player_info.dart';
 import '../../services/player/boss_key.dart';
 import '../../services/player/gesture_position.dart';
@@ -190,6 +191,30 @@ Map<String, String> mpvKernelProps({
   };
 }
 
+/// 播放页视频画框的尺寸：固定比例档在屏幕内按该比例取最大居中矩形，
+/// 其余档占满整屏（画面怎么缩放交给 `Video` 的 `BoxFit`）。
+///
+/// 固定比例不能交给 `Video(aspectRatio: ...)`：media_kit_video 2.0.1 的
+/// `VideoViewParameters.copyWith` 写成 `aspectRatio ?? this.aspectRatio`，
+/// 从 16:9 / 4:3 / 1:1 / 9:16 切回「自适应」时传 null 清不掉旧比例，画面会
+/// 一直卡在上一个固定比例。改为自己算画框 + `BoxFit.fill` 拉伸填满，切换
+/// 档位只改尺寸与 BoxFit，不依赖那个清不掉的字段。
+Size playerVideoFrame(AspectMode mode, Size screen) {
+  final ratio = mode.ratio;
+  if (ratio == null || screen.width <= 0 || screen.height <= 0) return screen;
+  if (screen.width / screen.height > ratio) {
+    // 屏幕比目标比例更宽：高度铺满，左右留黑。
+    return Size(screen.height * ratio, screen.height);
+  }
+  // 屏幕比目标比例更窄或正好：宽度铺满，上下留黑。
+  return Size(screen.width, screen.width / ratio);
+}
+
+/// 视频自身的 `BoxFit`：固定比例档要把原画面拉伸填满强制画框（[BoxFit.fill]），
+/// 其余档沿用档位自己的 BoxFit（自适应 contain / 裁剪 cover / 拉伸 fill 等）。
+BoxFit playerVideoBoxFit(AspectMode mode) =>
+    mode.ratio != null ? BoxFit.fill : mode.boxFit;
+
 /// 播放页 — 全屏视频播放。
 ///
 /// Renders the video through media_kit's libmpv backend and paints a minimal
@@ -232,8 +257,10 @@ class PlayerPage extends StatefulWidget {
     this.verticalEpisodeSwitch = false,
     this.twoFingerEpisodeSwitch = false,
     this.aspectFit = 'fit',
+    this.playerOrientation = 'auto',
     this.pictureAdjust = PictureAdjust.none,
     this.onAspectFit,
+    this.onPlayerOrientation,
     this.onPictureAdjust,
     this.infoFields = const [],
     this.miniProgress = false,
@@ -382,14 +409,20 @@ class PlayerPage extends StatefulWidget {
   /// 「双指滑动换集」：两指纵滑换集，开启后单指只保留音量/亮度手势。
   final bool twoFingerEpisodeSwitch;
 
-  /// 画面比例短码（`AspectMode.slug`）。映射成 `BoxFit` 交给 `Video`。
+  /// 画面比例短码（`AspectMode.slug`）。映射成 `BoxFit` / 固定比例交给 `Video`。
   final String aspectFit;
+
+  /// 屏幕方向短码（`PlayerOrientationMode.slug`），默认 `auto`。
+  final String playerOrientation;
 
   /// 画面调节五个量的当前值（亮度/对比度/饱和度/色相/伽马），值域 -100..100。
   final PictureAdjust pictureAdjust;
 
   /// 改画面比例 / 调节时通知上层持久化。
   final ValueChanged<String>? onAspectFit;
+
+  /// 屏幕方向档位变化时回调上层持久化。
+  final ValueChanged<String>? onPlayerOrientation;
   final ValueChanged<PictureAdjust>? onPictureAdjust;
 
   /// 常驻信息浮层要显示的信息（有序）。空 = 不显示。这些信息来自 mpv 内核，
@@ -681,6 +714,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 画面比例与调节的当前值。比例从 widget 进来，调节滑一下改一下（同时下发
   /// mpv 属性 + 通知上层持久化），不额外存一份会漂移的状态。
   late String _aspectFit = widget.aspectFit;
+  late PlayerOrientationMode _orientation =
+      PlayerOrientationMode.parse(widget.playerOrientation);
   late PictureAdjust _adjust = widget.pictureAdjust;
 
   Duration _position = Duration.zero;
@@ -892,6 +927,10 @@ class _PlayerPageState extends State<PlayerPage> {
       if (_dw == p.dw && _dh == p.dh) return;
       _dw = p.dw;
       _dh = p.dh;
+      // 自动档要等拿到画面尺寸才能决定横/竖屏；拿到后立即套用。
+      if (_orientation == PlayerOrientationMode.auto) {
+        unawaited(_applyOrientation());
+      }
       if (mounted) setState(() {});
       _probeInfo();
     });
@@ -973,6 +1012,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_opened) return;
     _opened = true;
     unawaited(_open());
+    unawaited(_applyOrientation());
     // 「默认显示弹幕」开着时 _danmakuOn 初始就是 true：必须真去要一次，
     // 否则按钮亮着、画面一条弹幕也没有。自动匹配关着时只等手动选择。
     if (_danmakuOn && widget.danmakuAutoMatch) unawaited(_loadDanmaku());
@@ -983,6 +1023,26 @@ class _PlayerPageState extends State<PlayerPage> {
         portraitWhenEntered: _portraitWhenEntered,
         tvMode: _tvModeWhenEntered,
       );
+
+  /// 按当前「屏幕方向」档位下发方向偏好；桌面端不改窗口方向。
+  /// 自动档在拿到画面尺寸前不动作；进全屏且尺寸未知时沿用原来的横屏锁。
+  Future<void> _applyOrientation({bool fullScreen = false}) async {
+    if (playerDesktopWindowing()) return;
+    final next = playerOrientationsFor(
+      _orientation,
+      width: _dw,
+      height: _dh,
+    );
+    if (next == null) {
+      if (!fullScreen) return;
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      return;
+    }
+    await SystemChrome.setPreferredOrientations(next);
+  }
 
   Future<void> _applyDecoder() async {
     final platform = _player.platform;
@@ -1241,12 +1301,16 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_danmakuStyle.coverFullScreen) return Offset.zero & screen;
     final dw = _dw;
     final dh = _dh;
+    final aspect = AspectMode.parse(_aspectFit);
+    final video = aspect.ratio != null
+        ? Size(aspect.ratio! * 1000, 1000)
+        : ((dw == null || dh == null || dw <= 0 || dh <= 0)
+              ? null
+              : Size(dw.toDouble(), dh.toDouble()));
     return danmakuStageRect(
       screen: screen,
-      video: (dw == null || dh == null || dw <= 0 || dh <= 0)
-          ? null
-          : Size(dw.toDouble(), dh.toDouble()),
-      fit: AspectMode.parse(_aspectFit).boxFit,
+      video: video,
+      fit: aspect.boxFit,
     );
   }
 
@@ -1768,12 +1832,7 @@ class _PlayerPageState extends State<PlayerPage> {
         value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
       ),
     );
-    await applyPlayerOrientation(
-      desktop: playerDesktopWindowing(),
-      fullScreen: next,
-      restOrientations: _restOrientations(),
-      apply: SystemChrome.setPreferredOrientations,
-    );
+    await _applyOrientation(fullScreen: next);
     if (mounted) setState(() => _fullScreen = next);
   }
 
@@ -1923,14 +1982,18 @@ class _PlayerPageState extends State<PlayerPage> {
     unawaited(_player.setRate(restore));
   }
 
-  /// 换画面比例：立即改 `BoxFit`，并通知上层记住。
+  /// 换画面比例：立即改 `BoxFit` / 固定比例，并通知上层记住。
+  /// 面板不自动关，方便边看画面边换档；关闭走右上角圆钮或 Esc / 点外面。
   void _pickAspect(AspectMode mode) {
-    // 比例一改整块画面就变了，面板留着只会挡住它。
-    setState(() {
-      _aspectFit = mode.slug;
-      _panel = null;
-    });
+    setState(() => _aspectFit = mode.slug);
     widget.onAspectFit?.call(mode.slug);
+  }
+
+  /// 换屏幕方向档位：立即切换/解锁，并通知上层记住。
+  void _pickOrientation(PlayerOrientationMode mode) {
+    setState(() => _orientation = mode);
+    widget.onPlayerOrientation?.call(mode.slug);
+    unawaited(_applyOrientation());
   }
 
   /// 画面调节变了：先下发 mpv 属性（亮度等），再通知上层持久化。
@@ -2433,6 +2496,7 @@ class _PlayerPageState extends State<PlayerPage> {
       hasOpenError: _openError != null,
       panelHidesChrome: _panelHidesChrome,
     );
+    final aspect = AspectMode.parse(_aspectFit);
     // 平台能力快照：一次判定，全 build 复用。取代散落的 !Platform.isAndroid
     // 排除式判断，iOS/Web 不再被误当成有 window_manager 的桌面端。
     final platform = detectLcbPlatform();
@@ -2441,6 +2505,8 @@ class _PlayerPageState extends State<PlayerPage> {
     // 没有 SafeArea 的全屏路由），底栏与贴底浮层必须自己让开，否则进度条和
     // 按钮行正好缩进导航栏底下。沉浸全屏时该值为 0，横屏不会多出空白。
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final screenSize = MediaQuery.sizeOf(context);
+    final videoFrame = playerVideoFrame(aspect, screenSize);
     // 播放页盖在 shell 之上，焦点必须落在这里，方向键才不会被 shell 的
     // Ctrl+K / Esc 绑定吃掉。这里用显式 requestFocus（initState 里）而不是
     // autofocus：shell 与 player 同属一个 FocusScope，而 autofocus 每个 Scope
@@ -2456,13 +2522,17 @@ class _PlayerPageState extends State<PlayerPage> {
         fit: StackFit.expand,
         children: [
           Center(
-            child: Video(
-              controller: _controller,
-              controls: NoVideoControls,
-              fit: AspectMode.parse(_aspectFit).boxFit,
-              subtitleViewConfiguration: LcbSubtitleStyle.ofStyle(
-                widget.subtitleSize,
-                widget.subtitleStyle,
+            child: SizedBox(
+              width: videoFrame.width,
+              height: videoFrame.height,
+              child: Video(
+                controller: _controller,
+                controls: NoVideoControls,
+                fit: playerVideoBoxFit(aspect),
+                subtitleViewConfiguration: LcbSubtitleStyle.ofStyle(
+                  widget.subtitleSize,
+                  widget.subtitleStyle,
+                ),
               ),
             ),
           ),
@@ -2878,12 +2948,15 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             ),
           if (_panel == _PlayerPanel.aspect)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: AspectPanel(
-                mode: AspectMode.parse(_aspectFit),
+                mode: aspect,
                 onMode: _pickAspect,
+                orientation: _orientation,
+                onOrientation: _pickOrientation,
+                onClose: () => setState(() => _panel = null),
+                videoWidth: _dw,
+                videoHeight: _dh,
               ),
             ),
           if (_panel == _PlayerPanel.picture)

@@ -6,33 +6,61 @@ import 'package:lai_cui_ba/services/picture.dart';
 /// 画面比例 / 画面调节的纯逻辑：档位解析、调节值序列化与 mpv 属性映射。
 void main() {
   group('AspectMode', () {
-    test('six modes carry a slug, a label and a BoxFit', () {
-      expect(AspectMode.values.length, 6);
+    test('nine modes carry a slug, a label and a BoxFit', () {
+      expect(AspectMode.values.length, 9);
       final bySlug = {
         for (final m in AspectMode.values) m.slug: m,
       };
       expect(bySlug.keys, [
         'fit',
-        'stretch',
         'fill',
-        'fitWidth',
+        'stretch',
         'fitHeight',
-        'crop',
+        'fitWidth',
+        'ratio16x9',
+        'ratio4x3',
+        'ratio1x1',
+        'ratio9x16',
       ]);
       expect(AspectMode.fit.boxFit, BoxFit.contain);
-      expect(AspectMode.stretch.boxFit, BoxFit.fill);
       expect(AspectMode.fill.boxFit, BoxFit.cover);
-      expect(AspectMode.fitWidth.boxFit, BoxFit.fitWidth);
+      expect(AspectMode.stretch.boxFit, BoxFit.fill);
       expect(AspectMode.fitHeight.boxFit, BoxFit.fitHeight);
-      expect(AspectMode.crop.boxFit, BoxFit.cover);
+      expect(AspectMode.fitWidth.boxFit, BoxFit.fitWidth);
+      for (final m in AspectMode.values) {
+        if (m.slug.startsWith('ratio')) {
+          expect(m.boxFit, BoxFit.contain);
+          expect(m.ratio, isNotNull, reason: '${m.label} 应有固定比例');
+        } else {
+          expect(m.ratio, isNull, reason: '${m.label} 不应锁比例');
+        }
+      }
+      expect(AspectMode.ratio16x9.ratio, closeTo(16 / 9, 1e-9));
+      expect(AspectMode.ratio4x3.ratio, closeTo(4 / 3, 1e-9));
+      expect(AspectMode.ratio1x1.ratio, 1);
+      expect(AspectMode.ratio9x16.ratio, closeTo(9 / 16, 1e-9));
+      expect(AspectMode.ratio16x9.description, '强制使用 16:9 画面比例');
     });
 
     test('parse round-trips every slug and falls back to fit', () {
       for (final m in AspectMode.values) {
         expect(AspectMode.parse(m.slug), m);
       }
+      expect(AspectMode.parse('crop'), AspectMode.fill);
       expect(AspectMode.parse(null), AspectMode.fit);
       expect(AspectMode.parse('garbage'), AspectMode.fit);
+    });
+
+    test('labels and descriptions match the original copy', () {
+      expect(
+        AspectMode.values.map((m) => m.label).toList(),
+        ['自适应', '裁剪铺满', '拉伸全屏', '高度拉伸', '宽度拉伸', '16:9', '4:3', '1:1', '9:16'],
+      );
+      expect(AspectMode.fit.description, '保持视频原始比例，完整显示画面');
+      expect(AspectMode.fill.description, '保持原始比例铺满屏幕，边缘可能被裁掉');
+      expect(AspectMode.stretch.description, '拉伸到屏幕边缘，不保留原始比例');
+      expect(AspectMode.fitHeight.description, '高度铺满，宽度等比放大，超出部分裁掉');
+      expect(AspectMode.fitWidth.description, '宽度铺满，高度等比放大，超出部分裁掉');
     });
   });
 
