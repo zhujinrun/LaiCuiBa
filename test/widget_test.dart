@@ -633,7 +633,7 @@ void main() {
     expect(store.continueWatching, isEmpty);
   });
 
-  test('片头片尾秒数与总开关落进真实的跳过规则', () async {
+  test('片头片尾全局默认落进真实的跳过规则', () async {
     SharedPreferences.setMockInitialValues({});
     final store = await AppStore.load();
     await store.updateSettings(

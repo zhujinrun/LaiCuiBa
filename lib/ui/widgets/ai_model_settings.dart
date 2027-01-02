@@ -8,8 +8,8 @@
 /// 真功能：接口地址、模型、API Key、保存到 AppSettings；「保存并测试」真发
 /// 一次 chat/completions；三个净化开关与显示方式写真字段；原文语言、服务商、
 /// 翻译成选择写偏好；「清除 AI 整理缓存」真清 TitleCleanDisplay 内存缓存。
-/// 未接入项（保留资源大小 / 双语显示 / Py 源安全检测）保留原版设置项、真存
-/// 偏好，但点开关给诚实说明，不伪造已生效。
+/// 未接入项（双语显示 / Py 源安全检测）保留原版设置项、真存偏好，但点开关
+/// 给诚实说明，不伪造已生效。
 library;
 
 import 'dart:convert';
@@ -52,11 +52,12 @@ const aiKeepSizeTitle = '保留资源大小';
 const aiKeepSizeSubtitle = '集名或标题里写了文件大小时附在后面，如 [1.83GB]';
 const aiSearchCleanTitle = '搜索结果标题净化';
 const aiSearchCleanSubtitle =
-    '盘搜那时用的「[更新至第111集] xxx」的标题整理成片名 + 更新状态';
+    '盘搜等“扫码【更新至第111集】xxx”的标题整理成片名 + 更新状态';
 const aiCleanNote =
-    '网盘资源常常把剧名乱来乱序审核（“生活%大”爆“1集12”），整理后是“生活大爆炸 S01E12”。'
+    '网盘资源常把剧名写乱来躲审核（“生活%大*爆*炸1季12”），整理后是“生活大爆炸 S01E12”。'
     '配置了大模型用 AI 整理；没配置时按本地规则整理（去掉插进去的符号、清晰度编码标签，认出季集号），'
-    'AI 出错时也退回本地规则。详情页选集标题旁的 ⊕ 按钮可在整理后 / 原集名之间切换；只改显示，不影响播放和续播。';
+    'AI 出错时也退回本地规则。“集名乱序自动整理”关闭后默认显示原集名，'
+    '详情页选集标题旁的 ⊕ 按钮可随时切到整理后；只改显示，不影响播放和续播。';
 
 const aiSafetyTitle = '检测 Py 源安全性';
 const aiSafetyNote =
@@ -126,7 +127,7 @@ const aiTargetLanguages = [
 /// extra 里的偏好键。
 const aiProviderKey = 'aiProvider';
 const aiSourceLangKey = 'aiSourceLang';
-const aiKeepSizeKey = 'titleCleanKeepSize';
+const aiKeepSizeKey = TitleCleanDisplay.keepSizeExtraKey;
 const aiBilingualKey = 'aiBilingual';
 const aiPySafetyKey = 'pySourceSafetyCheck';
 
@@ -458,7 +459,7 @@ class _AiModelSettingsContentState extends State<AiModelSettingsContent> {
                 toggleValue: keepSize,
                 onToggle: (v) {
                   _saveExtra(aiKeepSizeKey, v);
-                  widget.onNotice('保留资源大小已${v ? '开启' : '关闭'}，这一项尚未接入');
+                  widget.onNotice('保留资源大小已${v ? '开启' : '关闭'}');
                 },
               ),
               const _Divider(),
@@ -560,7 +561,8 @@ class _GroupLabel extends StatelessWidget {
           text,
           style: TextStyle(
             fontSize: LcbType.bodyLarge,
-            fontWeight: FontWeight.w400,
+            // 与设置页 _GroupLabel 同权重：分组题注是半粗体。
+            fontWeight: FontWeight.w600,
             color: LcbColors.settingsQuiet,
           ),
         ),

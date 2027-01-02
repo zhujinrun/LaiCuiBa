@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:lai_cui_ba/core/theme.dart';
 import 'package:lai_cui_ba/models/player_button_layout.dart';
 import 'package:lai_cui_ba/ui/widgets/player_bar.dart';
 
@@ -37,6 +38,9 @@ Future<void> _phone(WidgetTester tester) async {
 
 PlayerBar _bar({
   VoidCallback? onSubtitle,
+  VoidCallback? onDanmaku,
+  bool danmakuOn = false,
+  bool danmakuAsking = false,
   VoidCallback? onScreenshot,
   VoidCallback? onAspect,
   VoidCallback? onPicture,
@@ -75,9 +79,9 @@ PlayerBar _bar({
   onSeekChanged: (_) {},
   onSubtitle: onSubtitle ?? () {},
   subtitleOpen: false,
-  onDanmaku: () {},
-  danmakuOn: false,
-  danmakuAsking: false,
+  onDanmaku: onDanmaku ?? () {},
+  danmakuOn: danmakuOn,
+  danmakuAsking: danmakuAsking,
   onAspect: onAspect ?? () {},
   aspectOpen: false,
   onPicture: onPicture ?? () {},
@@ -110,6 +114,7 @@ void main() {
     for (final label in [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -123,12 +128,71 @@ void main() {
     // 截图默认收在「不显示」里，不在默认底栏出现。
     expect(find.text('截图'), findsNothing);
     expect(find.text('轨道'), findsNothing);
-    // 弹幕开关已从底栏拿掉，横屏长时长下不再挤掉别的按钮。
-    expect(find.text('弹幕'), findsNothing);
-    expect(find.byKey(const ValueKey('player-danmaku')), findsNothing);
+    // 弹幕按钮是弹幕面板的入口：字幕旁边、默认底栏里可见。
+    expect(find.byKey(const ValueKey('player-danmaku')), findsOneWidget);
     // 缓冲转圈已移除：它在部分源上播放全程都转，还挤掉右侧滚动栏的图标。
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('02:25 / 49:00'), findsOneWidget);
+  });
+
+  testWidgets('底栏弹幕按钮：高亮跟开关、加载中写「弹幕…」、点击打开面板', (tester) async {
+    await _wide(tester);
+    var taps = 0;
+    await tester.pumpWidget(
+      _wrap(_bar(onDanmaku: () => taps++, danmakuOn: true)),
+    );
+    await tester.tap(find.byKey(const ValueKey('player-danmaku')));
+    expect(taps, 1);
+    // 开着弹幕时按钮是高亮态（与字幕面板打开时的 active 表现一致）。
+    final active = tester.widget<Text>(find.text('弹幕'));
+    // 加载中的按钮文案与关闭状态。
+    await tester.pumpWidget(
+      _wrap(_bar(danmakuOn: false, danmakuAsking: true)),
+    );
+    expect(find.text('弹幕…'), findsOneWidget);
+    expect(find.text('弹幕'), findsNothing);
+    final muted = tester.widget<Text>(find.text('弹幕…'));
+    expect(active.style?.color, isNot(muted.style?.color));
+  });
+
+  testWidgets('图标模式下底栏控制键与功能键悬停都有文字提示', (tester) async {
+    await _wide(tester);
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          iconMode: true,
+          onPrev: () {},
+          onNext: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final tip in [
+      // 左侧播放控制
+      '上一集',
+      '快退 10 秒',
+      '暂停',
+      '快进 10 秒',
+      '下一集',
+      // 右侧功能键
+      '倍速',
+      '字幕',
+      '弹幕',
+      '比例',
+      '画面',
+      '信息',
+      '投屏',
+      '选集',
+      '画中画',
+      '音量',
+      '全屏',
+    ]) {
+      expect(find.byTooltip(tip), findsOneWidget, reason: '底栏缺悬停提示「$tip」');
+    }
+    // 文字模式同样挂着提示，能力不随按钮样式丢失。
+    await tester.pumpWidget(_wrap(_bar(onPrev: () {}, onNext: () {})));
+    expect(find.byTooltip('上一集'), findsOneWidget);
+    expect(find.byTooltip('倍速'), findsOneWidget);
   });
 
   testWidgets('底栏按钮默认顺序不随样式切换改变', (tester) async {
@@ -136,6 +200,7 @@ void main() {
     const order = [
       'player-rate',
       'player-subtitle',
+      'player-danmaku',
       'player-aspect',
       'player-picture',
       'player-info',
@@ -330,6 +395,7 @@ void main() {
     for (final label in [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -346,6 +412,7 @@ void main() {
     for (final icon in [
       Icons.speed,
       Icons.closed_caption,
+      Icons.chat_bubble_outline,
       Icons.aspect_ratio,
       Icons.tune,
       Icons.info_outline,
@@ -357,8 +424,6 @@ void main() {
     ]) {
       expect(find.byIcon(icon), findsOneWidget, reason: '缺了图标 $icon');
     }
-    // 弹幕气泡图标已从底栏移除（横屏时长变长会挤掉其它按钮）。
-    expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
     // 只剩进度条；音量滑杆改为点音量键后弹出。
     expect(find.byType(Slider), findsOneWidget);
   });
@@ -614,6 +679,7 @@ void main() {
     const rail = [
       'player-rate',
       'player-subtitle',
+      'player-danmaku',
       'player-aspect',
       'player-picture',
       'player-info',
@@ -714,7 +780,7 @@ void main() {
     expect(popup.bottom, lessThanOrEqualTo(button.top));
     expect(popup.center.dx, closeTo(button.center.dx, 0.01));
 
-    // 从上到下 2.0x → 0.5x；当前档位 1.0x 蓝色，其余白色。
+    // 从上到下 2.0x → 0.5x；当前档位 1.0x 用主题主色，其余白色。
     const labels = ['2.0x', '1.5x', '1.25x', '1.0x', '0.75x', '0.5x'];
     final tops = <double>[];
     for (final label in labels) {
@@ -722,7 +788,7 @@ void main() {
       tops.add(tester.getTopLeft(find.text(label)).dy);
       expect(
         text.style?.color,
-        label == '1.0x' ? const Color(0xFF00AEEC) : Colors.white,
+        label == '1.0x' ? LcbColors.primary : Colors.white,
         reason: '$label 的颜色不对',
       );
     }
@@ -755,7 +821,7 @@ void main() {
 
     Color? colorOf(String label) =>
         tester.widget<Text>(find.text(label)).style?.color;
-    expect(colorOf('1.5x'), const Color(0xFF00AEEC));
+    expect(colorOf('1.5x'), LcbColors.primary);
     expect(colorOf('1.0x'), Colors.white);
   });
 
@@ -883,5 +949,84 @@ void main() {
     expect(values.last, lessThan(80));
     // 拖完菜单仍开着，方便继续调。
     expect(find.text('音量'), findsOneWidget);
+  });
+
+  testWidgets('文字模式下播放控制键和音量键也切换为短标签，图标模式恢复圆形图标',
+      (tester) async {
+    await _wide(tester);
+    var back = 0;
+    var forward = 0;
+    var prev = 0;
+    var next = 0;
+    const transportKeys = [
+      'player-prev',
+      'player-back-10',
+      'player-play-pause',
+      'player-forward-10',
+      'player-next',
+    ];
+    const transportIcons = [
+      Icons.skip_previous,
+      Icons.replay_10,
+      Icons.pause,
+      Icons.forward_10,
+      Icons.skip_next,
+    ];
+    const transportLabels = ['上一集', '快退', '暂停', '快进', '下一集'];
+
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          onPrev: () => prev++,
+          onBack10: () => back++,
+          onForward10: () => forward++,
+          onNext: () => next++,
+        ),
+      ),
+    );
+    var lastLeft = double.negativeInfinity;
+    for (final key in transportKeys) {
+      final left = tester.getRect(find.byKey(ValueKey(key))).left;
+      expect(left, greaterThan(lastLeft), reason: '$key 顺序被改动了');
+      lastLeft = left;
+    }
+    for (final label in [...transportLabels, '音量']) {
+      expect(find.text(label), findsOneWidget, reason: '文字模式缺「$label」');
+    }
+    for (final icon in [...transportIcons, Icons.volume_up]) {
+      expect(find.byIcon(icon), findsNothing, reason: '文字模式不该画 $icon');
+    }
+    // 短标签不带 10，但鼠标悬停提示仍保留具体的 10 秒说明。
+    expect(find.byTooltip('快退 10 秒'), findsOneWidget);
+    expect(find.byTooltip('快进 10 秒'), findsOneWidget);
+    // 切换样式不改变点击行为。
+    await tester.tap(find.byKey(const ValueKey('player-prev')));
+    await tester.tap(find.byKey(const ValueKey('player-back-10')));
+    await tester.tap(find.byKey(const ValueKey('player-forward-10')));
+    await tester.tap(find.byKey(const ValueKey('player-next')));
+    expect([prev, back, forward, next], [1, 1, 1, 1]);
+
+    await tester.pumpWidget(
+      _wrap(
+        _bar(
+          iconMode: true,
+          onPrev: () => prev++,
+          onBack10: () => back++,
+          onForward10: () => forward++,
+          onNext: () => next++,
+        ),
+      ),
+    );
+    for (final label in [...transportLabels, '音量']) {
+      expect(find.text(label), findsNothing, reason: '图标模式不该写「$label」');
+    }
+    for (final icon in [...transportIcons, Icons.volume_up]) {
+      expect(find.byIcon(icon), findsOneWidget, reason: '图标模式缺 $icon');
+    }
+    // 切集键用 skip_previous / skip_next，不占用顶栏片头片尾的图标。
+    for (final icon in [Icons.first_page, Icons.last_page]) {
+      expect(find.byIcon(icon), findsNothing, reason: '底栏不该用片头片尾图标 $icon');
+    }
+    expect(tester.takeException(), isNull);
   });
 }

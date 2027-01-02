@@ -18,6 +18,7 @@ void main() {
     expect(layout.bottom, [
       'rate',
       'subtitle',
+      'danmaku',
       'aspect',
       'picture',
       'info',
@@ -79,6 +80,7 @@ void main() {
     expect(custom.bottom, [
       'subtitle',
       'rate',
+      'danmaku',
       'aspect',
       'picture',
       'info',
@@ -95,7 +97,7 @@ void main() {
   test('重排与隐藏：组内移动、拖进不显示、再从隐藏拖回原栏位', () {
     const layout = PlayerButtonLayout.defaults;
     final reordered = layout.move('rate', group: 'bottom', targetId: 'subtitle', after: true);
-    expect(reordered.bottom.take(3), ['subtitle', 'rate', 'aspect']);
+    expect(reordered.bottom.take(3), ['subtitle', 'rate', 'danmaku']);
 
     final hidden = reordered.move('comments', group: 'hidden');
     expect(hidden.hidden, ['shot', 'comments']);

@@ -146,6 +146,9 @@ enum SubtitlePref {
   /// 中文优先，简体排在最前（原版：任意中文字幕，简体优先）。
   chinese('zh', '任意中文字幕，简体优先'),
 
+  /// 繁体优先，找不到繁体时退回其他中文字幕（原版八选一里的「繁體中文」）。
+  chineseTraditional('zh-hant', '繁體中文字幕'),
+
   /// 一条轨里同时有中英两种语言（「中英」「简英」「dual」）。
   bilingual('zh-en', '中英字幕'),
 
@@ -172,6 +175,7 @@ enum SubtitlePref {
   String get short => switch (this) {
     SubtitlePref.auto => '自动',
     SubtitlePref.chinese => '中文',
+    SubtitlePref.chineseTraditional => '繁中',
     SubtitlePref.bilingual => '中英',
     SubtitlePref.multi => '多语',
     SubtitlePref.english => '英文',
@@ -184,6 +188,8 @@ enum SubtitlePref {
   String? get hint => switch (this) {
     SubtitlePref.auto => '片源给哪条就用哪条，包括它默认关掉字幕',
     SubtitlePref.chinese => '没有简体时退而用其他中文字幕，包括繁体与粤语',
+    SubtitlePref.chineseTraditional =>
+        '没有繁体时退而用其他中文字幕，包括简体与粤语',
     SubtitlePref.bilingual => '没有中英轨时按「任意中文字幕」挑',
     SubtitlePref.off => '内嵌字幕也不显示，可以随时在播放页的轨道面板里打开',
     SubtitlePref.multi => '找不到多语轨就交给播放器默认',
@@ -194,13 +200,24 @@ enum SubtitlePref {
   ///
   /// 老版本只存了 `zh` / `en` / `off`，这三个短码至今仍是合法的（见
   /// [_readSubtitlePref]），所以升级不会把已有设置清掉。
+  ///
+  /// 播放页的「优先字幕」弹框（对齐原版八选一）写入的是原版 slug：
+  /// `follow` / `zh-hans` / `zh-hant`。它们与本枚举的短码不同名，必须在这里
+  /// 显式映射，否则会被当成认不出的值静默落回 [auto]——用户选了等于没选。
   static SubtitlePref parse(Object? raw) {
     if (raw is SubtitlePref) return raw;
     if (raw is! String) return SubtitlePref.auto;
     for (final p in SubtitlePref.values) {
       if (p.slug == raw || p.name == raw) return p;
     }
-    return SubtitlePref.auto;
+    // 原版 slug → 本枚举：「跟随片源」就是不打扰；「简体中文」的语义与
+    // 「任意中文字幕，简体优先」一致；「繁體中文」由 [chineseTraditional]
+    // 的 slug 直接命中，无需映射。
+    const legacySlugs = {
+      'follow': SubtitlePref.auto,
+      'zh-hans': SubtitlePref.chinese,
+    };
+    return legacySlugs[raw] ?? SubtitlePref.auto;
   }
 
   /// 按偏好挑一条字幕，返回 mpv 的 track id；`null` 表示「没有意见」。
@@ -215,6 +232,8 @@ enum SubtitlePref {
         return 'no';
       case SubtitlePref.chinese:
         return _chineseFirst(options);
+      case SubtitlePref.chineseTraditional:
+        return _traditionalFirst(options);
       // 中英轨本来就是中文字幕的一种；找不到双语的，就按中文字幕退一步，
       // 这比什么都不选更接近用户点这个选项时想要的。
       case SubtitlePref.bilingual:
@@ -339,6 +358,10 @@ const _multiHints = ['多语', 'multi', 'multisub'];
 /// 简体写在标题或语言码里的几种写法。
 const _simplifiedHints = ['简体', '简中', '简', 'chs', 'zh-cn', 'zh-hans', 'gb'];
 
+const _traditionalHints = [
+  '繁体', '繁中', '繁', 'cht', 'zh-tw', 'zh-hk', 'zh-hant', 'big5',
+];
+
 /// 一条轨是不是中文：语言码优先，码认出来了就不再拿标题猜——那多半是
 /// 「中文音轨 + 英文标题」这类错配。
 bool _isChinese(TrackOption o) {
@@ -354,12 +377,28 @@ bool _isSimplified(TrackOption o) {
   return _simplifiedHints.any(hay.contains);
 }
 
+bool _isTraditional(TrackOption o) {
+  final hay = '${o.title ?? ''} ${o.language ?? ''}'.toLowerCase();
+  return _traditionalHints.any(hay.contains);
+}
+
 /// 任意中文字幕，简体优先：先给简体，没有就给列表里第一条中文。
 String? _chineseFirst(List<TrackOption> options) {
   String? fallback;
   for (final o in options) {
     if (!_isChinese(o)) continue;
     if (_isSimplified(o)) return o.id;
+    fallback ??= o.id;
+  }
+  return fallback;
+}
+
+/// 繁体优先版：命中繁体轨就选它，否则退回任意中文字幕。
+String? _traditionalFirst(List<TrackOption> options) {
+  String? fallback;
+  for (final o in options) {
+    if (!_isChinese(o)) continue;
+    if (_isTraditional(o)) return o.id;
     fallback ??= o.id;
   }
   return fallback;

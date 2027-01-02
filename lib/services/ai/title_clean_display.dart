@@ -10,6 +10,17 @@ import 'title_cleaner.dart';
 /// - [live]：线路名短标签（线路1/2），同剧集走等宽。
 enum EpisodeKind { film, series, live }
 
+/// 搜索结果一行要显示的两段文字：片名与更新状态备注。
+/// [note] 为空表示没从标题里提取到状态，调用方继续显示源站 remarks。
+class SearchTitle {
+  const SearchTitle({required this.title, required this.note});
+
+  final String title;
+  final String note;
+
+  bool get hasNote => note.isNotEmpty;
+}
+
 /// 根据设置决定「显示层」的集名/标题净化。只改显示，不影响播放与续播。
 /// 本地规则同步生效（原版「本机整理」）；开了 AI 且配置就绪时，
 /// 由详情页调用 [primeEpisodes] 异步整理一次并写入内存缓存，整理完刷新显示。
@@ -26,6 +37,13 @@ class TitleCleanDisplay {
   static bool episodeEnabled(AppSettings s) =>
       s.titleCleanEnabled && s.titleCleanDetail;
 
+  /// 已填好大模型接口地址与 API Key。
+  ///
+  /// 是否走 AI 不由单独开关决定：配置了就自动用 AI 整理，没配置就走本地规则；
+  /// AI 出错时也退回本地。旧的 `titleCleanUseAi` 字段只保留持久化兼容，不再读取。
+  static bool aiConfigured(AppSettings s) =>
+      s.aiBaseUrl.trim().isNotEmpty && s.aiApiKey.trim().isNotEmpty;
+
   static bool searchEnabled(AppSettings s) =>
       s.titleCleanEnabled && s.titleCleanSearch;
 
@@ -34,14 +52,16 @@ class TitleCleanDisplay {
   /// 该片是否已有 AI 整理结果。
   static List<String>? cachedEpisodes(String seed) => _episodeCache[_cacheKey(seed)];
 
-  /// 详情页异步预整理。返回是否发生了内容变化（供调用方决定是否 setState）。
+  /// 详情页异步预整理（仅自动整理）。返回是否发生了内容变化（供调用方决定是否 setState）。
+  ///
+  /// 出不出 AI 只看总开关 + 详情页作用面 + 是否配置了大模型；手动点 ⊕
+  /// 切到「整理后」只用本地规则，不在这里请求。
   static Future<bool> primeEpisodes({
     required String seed,
     required List<String> raw,
     required AppSettings s,
   }) async {
-    if (!episodeEnabled(s) || !s.titleCleanUseAi || raw.isEmpty) return false;
-    if (s.aiApiKey.trim().isEmpty || s.aiBaseUrl.trim().isEmpty) return false;
+    if (!episodeEnabled(s) || !aiConfigured(s) || raw.isEmpty) return false;
     final config = AiTitleConfig(
       baseUrl: s.aiBaseUrl,
       model: s.aiModel,
@@ -81,21 +101,32 @@ class TitleCleanDisplay {
   static String filmOrEmpty(int episodeCount) =>
       episodeCount == 1 ? filmLabel : '';
 
+  /// 设置项「保留资源大小」的 extra 键（真实存盘位置，与旧设置页一致）。
+  static const keepSizeExtraKey = 'titleCleanKeepSize';
+
+  /// 整理后集名/标题末尾是否附上源文件体积（默认开）。
+  static bool keepSize(AppSettings s) =>
+      s.extra[keepSizeExtraKey] as bool? ?? true;
+
   /// 详情页选集列表的显示文案。
+  /// [manual] 为 true 表示用户手动点 ⊕ 切到「整理后」：即使总开关或
+  /// 「详情页集名净化」关着，也允许整理，但只走本地规则、不采用 AI 结果。
   static String episode(
     AppSettings s,
     String raw, {
     required int index,
     List<String>? aiItems,
+    bool manual = false,
   }) {
-    if (!episodeEnabled(s)) return raw;
-    if (s.titleCleanUseAi && aiItems != null && index < aiItems.length) {
+    if (!manual && !episodeEnabled(s)) return raw;
+    if (!manual && aiItems != null && index < aiItems.length) {
       return aiItems[index];
     }
     return TitleCleaner.cleanEpisode(
       raw,
       index: index,
       onlyEpisodeNumber: s.titleCleanOnlyNumber,
+      keepSize: keepSize(s),
     );
   }
 
@@ -162,14 +193,20 @@ class TitleCleanDisplay {
     required int index,
     required int episodeCount,
     required bool originalNames,
-    required String title,
     List<String>? aiItems,
+    bool manual = false,
   }) {
     if (episodeCount == 1) {
       return originalNames ? raw : filmLabel;
     }
     if (originalNames) return raw;
-    return episode(s, raw, index: index, aiItems: aiItems);
+    return episode(
+      s,
+      raw,
+      index: index,
+      aiItems: aiItems,
+      manual: manual,
+    );
   }
 
   /// 从源站原名里取出原样的集号 token（S01E01 / 第1集 / E01 等）。
@@ -211,10 +248,15 @@ class TitleCleanDisplay {
     return '第$ep集';
   }
 
-  /// 搜索结果标题。
-  static String searchTitle(AppSettings s, String raw) {
-    if (!searchEnabled(s)) return raw;
-    return TitleCleaner.cleanTitle(raw);
+  /// 搜索结果标题（只取片名）。
+  static String searchTitle(AppSettings s, String raw) => search(s, raw).title;
+
+  /// 搜索结果展示：片名 + 更新状态备注（只在开启搜索结果标题净化时整理；
+  /// 纯本地规则，不请求大模型）。
+  static SearchTitle search(AppSettings s, String raw) {
+    if (!searchEnabled(s)) return SearchTitle(title: raw, note: '');
+    final cleaned = TitleCleaner.cleanSearch(raw);
+    return SearchTitle(title: cleaned.title, note: cleaned.note);
   }
 
   /// 按字符数中间省略，用于宽度固定、不便做像素测量的行内文本。

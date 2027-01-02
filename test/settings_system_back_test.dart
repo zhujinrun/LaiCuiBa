@@ -135,25 +135,26 @@ void main() {
     await _pumpApp(tester);
     await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('播放'));
+    // 「字幕」子页已按原版 IA 拆走；三级回退用 账号管理 → 字幕网站 验证。
+    await tester.tap(find.text('账号管理'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('字幕'),
+      find.text('字幕网站'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
+    await tester.tap(find.text('字幕网站'));
     await tester.pumpAndSettle();
 
-    expect(find.text('默认字幕'), findsOneWidget);
-
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('默认倍速'), findsOneWidget, reason: '字幕 → 播放 应回上一级，而不是跳到根页');
+    expect(find.text('添加字幕网站'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('通用'), findsOneWidget, reason: '播放 → 根页');
+    expect(find.text('资料与网络'), findsOneWidget, reason: '字幕网站 → 账号管理 应回上一级，而不是跳到根页');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('通用'), findsOneWidget, reason: '账号管理 → 根页');
   });
 }

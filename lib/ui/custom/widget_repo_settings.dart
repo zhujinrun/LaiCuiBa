@@ -391,7 +391,12 @@ class _Heading extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
     child: Text(
       text,
-      style: TextStyle(fontSize: LcbType.bodyLarge, color: LcbColors.settingsQuiet),
+      // 分组标题统一对齐设置子页的 GroupLabel：bodyLarge + w600 + settingsQuiet。
+      style: TextStyle(
+        fontSize: LcbType.bodyLarge,
+        fontWeight: FontWeight.w600,
+        color: LcbColors.settingsQuiet,
+      ),
     ),
   );
 }

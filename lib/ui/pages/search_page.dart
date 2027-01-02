@@ -793,10 +793,13 @@ class _ResultCardState extends State<_ResultCard> {
   Widget build(BuildContext context) {
     final hit = widget.hit;
     final MediaItem item = hit.item;
-    final title = TitleCleanDisplay.searchTitle(
+    final display = TitleCleanDisplay.search(
       StoreScope.of(context).settings,
       item.title,
     );
+    final title = display.title;
+    // 整理出的更新状态（更新至第N集/全N集）优先于源站备注；没有就用源站 remarks。
+    final remarks = display.hasNote ? display.note : hit.remarks;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -844,7 +847,7 @@ class _ResultCardState extends State<_ResultCard> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        hit.remarks,
+                        remarks,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

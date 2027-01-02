@@ -47,6 +47,7 @@ import 'home_feed_cache.dart';
 import 'media_mount.dart';
 import 'node_project_manager.dart';
 import 'picture.dart';
+import 'player_orientation.dart';
 import 'play_target.dart';
 import 'short_drama_follow.dart';
 import 'player_info.dart';
@@ -1409,10 +1410,11 @@ class AppStore extends ChangeNotifier
     if (oldName.isNotEmpty) await backgroundStore.remove(oldName);
   }
 
-  /// What the viewer asked to have skipped at the head and tail of an episode.
+  /// 全局默认要跳多少：设置页那一组秒数，是"没单独设过的作品"的兜底。
   ///
-  /// Zero everywhere unless they set it, and [SkipRule.none] when the toggle is
-  /// off — so a fresh install seeks nowhere rather than guessing an intro.
+  /// 设置页的「跳过片头片尾」开关只决定这份**默认值**开不开：关掉就是
+  /// [SkipRule.none]，没单独设过的剧不跳；本剧自己设过的秒数不受它影响
+  /// （见 [skipRuleFor]）。零值同样代表不跳，所以新装默认什么都不跳。
   SkipRule get skipRule {
     if (!_settings.skipIntroOutro) return SkipRule.none;
     final intro = _settings.introSkipMs;
@@ -1439,14 +1441,13 @@ class AppStore extends ChangeNotifier
     return SkipOverride.fromJson(raw);
   }
 
-  /// 这部作品实际生效的跳过规则：全局值 + 本剧覆盖，逐字段合并。
+  /// 这部作品实际生效的跳过规则：本剧覆盖优先，未覆盖的字段回落到全局默认，
+  /// 逐字段合并。
   ///
-  /// 总开关关掉时一律 [SkipRule.none]——本剧覆盖不能绕过那个开关，否则用户
-  /// 在设置里关掉"跳过片头片尾"之后，某些剧还会继续跳。
-  SkipRule skipRuleFor(String title) {
-    if (!_settings.skipIntroOutro) return SkipRule.none;
-    return skipRule.mergeOverride(skipOverrideFor(title));
-  }
+  /// 全局默认关闭时 [skipRule] 为空，所以没单独设过的字段是不跳；本剧显式
+  /// 设过的字段照旧生效——「关掉全局」的意思是"只让本剧生效"，不是总闸。
+  SkipRule skipRuleFor(String title) =>
+      skipRule.mergeOverride(skipOverrideFor(title));
 
   /// 记住本剧的片头片尾。两个字段都为空时等于"取消本剧设置"，会把条目删掉。
   Future<void> setSkipOverride(String title, SkipOverride override) async {
@@ -1492,6 +1493,16 @@ class AppStore extends ChangeNotifier
     await updateSettings(_settings.copyWith(aspectFit: slug));
   }
 
+  /// 播放页屏幕方向短码，`PlayerOrientationMode.slug`。认不出退回 `auto`。
+  PlayerOrientationMode get playerOrientation =>
+      PlayerOrientationMode.parse(_settings.playerOrientation);
+
+  /// 记住屏幕方向档位，跨会话沿用（和画面比例一样全局一档）。
+  Future<void> savePlayerOrientation(String slug) async {
+    if (slug == _settings.playerOrientation) return;
+    await updateSettings(_settings.copyWith(playerOrientation: slug));
+  }
+
   /// 画面调节五个量（亮度/对比度/饱和度/色相/伽马），值域 -100..100。
   PictureAdjust get pictureAdjust =>
       PictureAdjust.fromJson(_settings.pictureAdjust);
@@ -1502,6 +1513,34 @@ class AppStore extends ChangeNotifier
     final current = pictureAdjust;
     if (current == adjust) return;
     await updateSettings(_settings.copyWith(pictureAdjust: adjust.toJson()));
+  }
+
+  /// 播放页「Anime4K 增强」开关，跨会话沿用。
+  bool get anime4kEnabled => _settings.anime4kEnabled;
+
+  Future<void> saveAnime4kEnabled(bool value) async {
+    if (_settings.anime4kEnabled == value) return;
+    await updateSettings(_settings.copyWith(anime4kEnabled: value));
+  }
+
+  /// 播放页「黑边虚化」开关，跨会话沿用。
+  bool get letterboxBlur => _settings.letterboxBlur;
+
+  Future<void> saveLetterboxBlur(bool value) async {
+    if (_settings.letterboxBlur == value) return;
+    await updateSettings(_settings.copyWith(letterboxBlur: value));
+  }
+
+  /// 用户自己保存的画面调节预设（内置三档不在这里）。
+  List<PicturePreset> get picturePresets =>
+      PicturePreset.listFromJson(_settings.picturePresets);
+
+  Future<void> savePicturePresets(List<PicturePreset> presets) async {
+    await updateSettings(
+      _settings.copyWith(
+        picturePresets: [for (final preset in presets) preset.toJson()],
+      ),
+    );
   }
 
   /// 播放页常驻信息浮层要显示的信息短码（有序），空列表 = 不显示浮层。
@@ -1660,7 +1699,10 @@ class AppStore extends ChangeNotifier
   // -------------------------------------------------------------------------
 
   /// 弹幕源与缓存。整个应用共用一个实例，同一部剧换集时能命中它的缓存。
-  final DanmakuService danmaku = DanmakuService();
+  ///
+  /// 本机 JS 弹幕插件通过组件运行环境执行；`widgets` 在启动后才挂上，
+  /// 所以用闭包延迟读取，不能在构造时把当前值捕获死。
+  late final DanmakuService danmaku = DanmakuService(widgets: () => widgets);
 
   /// 弹幕源表，内置源永远排第一。
   ///
@@ -1711,6 +1753,27 @@ class AppStore extends ChangeNotifier
       for (final s in danmakuSources)
         if (s.id != id) s.toJson(),
     ];
+    await updateSettings(_settings.copyWith(danmakuSources: next));
+    danmaku.clearCache();
+  }
+
+  /// 测速后按给定顺序重排弹幕源；内置源始终排第一。
+  Future<void> reorderDanmakuSources(List<DanmakuSource> ordered) async {
+    final byId = {for (final s in danmakuSources) s.id: s};
+    final next = <Map<String, Object?>>[];
+    final added = <String>{};
+    final builtin = byId[DanmakuSource.builtin.id];
+    if (builtin != null) {
+      next.add(builtin.toJson());
+      added.add(builtin.id);
+    }
+    for (final s in ordered) {
+      final known = byId[s.id];
+      if (known != null && added.add(s.id)) next.add(known.toJson());
+    }
+    for (final s in danmakuSources) {
+      if (added.add(s.id)) next.add(s.toJson());
+    }
     await updateSettings(_settings.copyWith(danmakuSources: next));
     danmaku.clearCache();
   }

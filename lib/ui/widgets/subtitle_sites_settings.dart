@@ -9,8 +9,10 @@ import 'package:lai_cui_ba/ui/widgets/remote_dialog_scope.dart';
 import 'remote_focusable.dart';
 import 'settings_row_layout.dart';
 
-/// 设置里的「字幕网站」子页。原版没有内置可用站点，只有配置入口和一句说明；
-/// 没配时在播放页也说「没有可用的字幕网站，点这里设置」，而不是塞假结果。
+/// 「自定义搜索源」分组：原是 设置 > 播放 > 字幕 > 字幕网站 子页，现嵌在
+/// 账号管理 > 字幕网站 页内（原版的全部字幕功能都在账号管理）。原版没有
+/// 内置可用站点，只有配置入口和一句说明；没配时在播放页也说「没有可用的
+/// 字幕网站，点这里设置」，而不是塞假结果。
 class SubtitleSitesSettings extends StatefulWidget {
   const SubtitleSitesSettings({super.key});
 
@@ -168,6 +170,20 @@ padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 20),
   );
 }
 
+/// 解析「请求头」输入：每行一条 `Key: Value`，忽略空行与格式不对的行。
+Map<String, String> parseSubtitleSiteHeaders(String raw) {
+  final result = <String, String>{};
+  for (final line in raw.split(RegExp(r'\r?\n'))) {
+    final index = line.indexOf(':');
+    if (index <= 0) continue;
+    final key = line.substring(0, index).trim();
+    final value = line.substring(index + 1).trim();
+    if (key.isEmpty || value.isEmpty) continue;
+    result[key] = value;
+  }
+  return result;
+}
+
 /// 「添加字幕网站」弹框断言锚点。
 const subtitleSiteDialogShellKey = Key('subtitle_site_dialog_shell');
 const subtitleSiteDialogCloseKey = Key('subtitle_site_dialog_close');
@@ -183,11 +199,13 @@ class _SubtitleSiteDialog extends StatefulWidget {
 class _SubtitleSiteDialogState extends State<_SubtitleSiteDialog> {
   final _name = TextEditingController();
   final _url = TextEditingController();
+  final _headers = TextEditingController();
 
   @override
   void dispose() {
     _name.dispose();
     _url.dispose();
+    _headers.dispose();
     super.dispose();
   }
 
@@ -222,6 +240,31 @@ class _SubtitleSiteDialogState extends State<_SubtitleSiteDialog> {
         ),
       );
 
+  Widget _headersField() => Container(
+        height: 76,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: LcbColors.dialogField,
+          borderRadius: BorderRadius.circular(LcbRadius.field),
+        ),
+        child: TextField(
+          controller: _headers,
+          maxLines: 3,
+          decoration: InputDecoration(
+            labelText: '请求头（选填）',
+            hintText: '每行一条，如 X-Api-Key: demo-key',
+            labelStyle: TextStyle(
+              fontSize: LcbType.title,
+              color: LcbColors.dialogQuiet,
+            ),
+            border: InputBorder.none,
+            isDense: true,
+            contentPadding: EdgeInsets.zero,
+          ),
+          style: TextStyle(fontSize: LcbType.title, color: LcbColors.dialogTitle),
+        ),
+      );
+
   void _save() {
     final url = _url.text.trim();
     final name = _name.text.trim();
@@ -231,6 +274,7 @@ class _SubtitleSiteDialogState extends State<_SubtitleSiteDialog> {
         id: 'site-${DateTime.now().microsecondsSinceEpoch}',
         name: name,
         urlTemplate: url,
+        headers: parseSubtitleSiteHeaders(_headers.text),
       ),
     );
   }
@@ -254,6 +298,8 @@ class _SubtitleSiteDialogState extends State<_SubtitleSiteDialog> {
             hint: 'https://example.com/api?q={query}',
             controller: _url,
           ),
+          const SizedBox(height: 10),
+          _headersField(),
           const SizedBox(height: 22),
           LcbDialogButton(
             key: subtitleSiteDialogConfirmKey,

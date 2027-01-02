@@ -275,7 +275,13 @@ class _DetailPageState extends State<DetailPage> {
       StoreScope.of(context).favorites.any((e) => e.title == item.title);
 
   /// Label for the primary button: 「继续 第N集」 for series, 「播放」 for films.
-  String get _resumeLabel {
+  /// 顶部主按钮的文案：跟着「整理前 / 整理后」切换，
+  /// 整理后态用净化的集名（标题 + 季集号 + 可选大小），原集名态用源串。
+  String _resumeLabelFor(
+    AppSettings s,
+    bool namesOriginal,
+    bool manualClean,
+  ) {
     if (episodes.isEmpty) return '播放';
     // 单集电影的「集名」是整串网盘文件名，塞进按钮会溢出/截断成难看的串。
     // 按电影处理：有观看进度写「继续播放」，否则「播放」。
@@ -283,8 +289,20 @@ class _DetailPageState extends State<DetailPage> {
       return widget.episodeIndex != null ? '继续播放' : '播放';
     }
     final i = widget.episodeIndex;
-    if (i != null && i < episodes.length) return '继续 ${episodes[i]}';
-    return '继续 ${episodes.first}';
+    final idx = (i != null && i < episodes.length) ? i : 0;
+    final raw = episodes[idx];
+    final label = namesOriginal
+        ? raw.trim()
+        : TitleCleanDisplay.episodeForGrid(
+            s,
+            raw,
+            index: idx,
+            episodeCount: episodes.length,
+            originalNames: false,
+            aiItems: _aiEpisodes,
+            manual: manualClean,
+          ).trim();
+    return '继续 $label';
   }
 
   Future<void> _toggleFavorite() async {
@@ -387,6 +405,11 @@ class _DetailPageState extends State<DetailPage> {
     if (_descending) ordered.sort((a, b) => b.compareTo(a));
     final pageIndices = ordered.skip(start).take(_rangeSize).toList();
     final cleanSettings = StoreScope.of(context).settings;
+    // 自动整理开着时默认显示整理后（_originalNames=false）；总开关或详情页
+    // 净化关着时默认显示原集名，点 ⊕ 才手动切到「整理后」，此时只用本地规则。
+    final autoClean = TitleCleanDisplay.episodeEnabled(cleanSettings);
+    final namesOriginal = autoClean ? _originalNames : !_originalNames;
+    final manualClean = !autoClean && !namesOriginal;
     // 选集区分电影/剧集/直播三类：电影版本名要显示原文且按内容宽度排版，
     // 剧集集号短标签适合等宽一排，直播线路名同剧集等宽。播放页选集面板
     // 本来就显示真实版本名，详情页必须和它一致。
@@ -399,30 +422,41 @@ class _DetailPageState extends State<DetailPage> {
     // label so a tap still picks the exact same index.
     final pageItems = [
       for (final i in pageIndices)
-        (
-          badge: versionList
-              ? episodes[i].trim()
-              : TitleCleanDisplay.episodeBadge(
-                  cleanSettings,
-                  episodes[i],
-                  index: i,
-                  episodeCount: episodes.length,
-                  originalNames: _originalNames,
-                  aiItems: _aiEpisodes,
-                ),
-          tooltip: versionList
-              ? episodes[i].trim()
+        () {
+          if (versionList) {
+            final name = episodes[i].trim();
+            return (short: name, full: name);
+          }
+          final short = TitleCleanDisplay.episodeBadge(
+            cleanSettings,
+            episodes[i],
+            index: i,
+            episodeCount: episodes.length,
+            originalNames: namesOriginal,
+            aiItems: _aiEpisodes,
+          );
+          // 电影单集保持「原片 / 正片」短标签；多集在宽屏直接显示完整名
+          // （原集名 = 源文件名；整理后 = 标题 + SxxExx + 可选大小），
+          // 手机窄屏仍只显示短集号，完整名进长按 Tooltip。
+          final full = episodes.length == 1
+              ? short
               : TitleCleanDisplay.episodeForGrid(
                   cleanSettings,
                   episodes[i],
                   index: i,
                   episodeCount: episodes.length,
-                  originalNames: _originalNames,
-                  title: item.title,
+                  originalNames: namesOriginal,
                   aiItems: _aiEpisodes,
-                ),
-        ),
+                  manual: manualClean,
+                ).trim();
+          return (short: short, full: full);
+        }(),
     ];
+    final resumeLabel = _resumeLabelFor(
+      cleanSettings,
+      namesOriginal,
+      manualClean,
+    );
     final stillsByIndex = <int, String>{
       for (var i = 0; i < episodes.length; i++)
         if (_stillForIndex(i) != null) i: _stillForIndex(i)!,
@@ -451,7 +485,7 @@ class _DetailPageState extends State<DetailPage> {
               backdrop: widget.tmdbBackdrop,
               trailerKey: widget.tmdbTrailerKey,
               videoPreview: widget.videoPreview,
-              resumeLabel: _resumeLabel,
+              resumeLabel: resumeLabel,
               favorite: _isFavorite,
               onFavorite: _toggleFavorite,
               onPlay: _onPlayPrimary,
@@ -511,7 +545,7 @@ class _DetailPageState extends State<DetailPage> {
                       selectedLine: _line,
                       onSelectLine: _onSelectLine,
                       onPlatform: () => showPlatformDialog(context, item.title),
-                      originalNames: _originalNames,
+                      originalNames: namesOriginal,
                       onOriginalNames: () =>
                           setState(() => _originalNames = !_originalNames),
                       descending: _descending,
@@ -1262,7 +1296,8 @@ class _EpisodeHeader extends StatelessWidget {
                   label: originalNames ? '整理后' : '原集名',
                   icon: CupertinoIcons.sparkles,
                   iconOnly: true,
-                  active: originalNames,
+                  // 窄屏只留图标：整理后态高亮主题色，原集名态保持灰色。
+                  active: !originalNames,
                   onTap: onOriginalNames,
                 ),
                 const SizedBox(width: 8),
@@ -1534,8 +1569,8 @@ class _EpisodeGrid extends StatelessWidget {
     this.stillsByIndex = const {},
   });
 
-  /// The short number shown on the chip plus the full name for long-press.
-  final List<({String badge, String tooltip})> labels;
+  /// 每项的短标签（手机 chip / 剧照卡）与完整名（宽屏 chip、长按 Tooltip）。
+  final List<({String short, String full})> labels;
   final List<int>? indices;
   final int? current;
   final EpisodeKind kind;
@@ -1558,13 +1593,15 @@ class _EpisodeGrid extends StatelessWidget {
       builder: (context, constraints) {
         // 电影版本名按内容宽度，传给 chip 的 width 留空走实测自适应；
         // 剧集/直播在手机上用等宽槽，让短集号整齐排成一排。
-        final uniform = kind != EpisodeKind.film &&
-            shellUsesBottomNav(constraints.maxWidth);
-        final chipWidth = uniform ? (constraints.maxWidth - _gap * 3) / 4 : null;
-        // 电影版本名按整行可用宽度放宽上限，长名不必挤在 180px 里。
-        final maxWidth = kind == EpisodeKind.film ? constraints.maxWidth : null;
-        final cards = <Widget>[];
         final phone = shellUsesBottomNav(constraints.maxWidth);
+        final uniform = kind != EpisodeKind.film && phone;
+        final chipWidth = uniform ? (constraints.maxWidth - _gap * 3) / 4 : null;
+        // 桌面宽屏显示完整集名（原集名 = 源文件名、整理后 = 标题+集号+大小），
+        // 单条可占满整行，对齐原版列表行效果；手机仍收在 180px 短标签内。
+        final maxWidth = (kind == EpisodeKind.film || !phone)
+            ? constraints.maxWidth
+            : null;
+        final cards = <Widget>[];
         final stillWidth = phone
             ? (constraints.maxWidth - _gap) / 2
             : 196.0;
@@ -1577,8 +1614,8 @@ class _EpisodeGrid extends StatelessWidget {
             cards.add(
               _EpisodeStillCard(
                 key: ValueKey('episode-still-$abs'),
-                label: label.badge,
-                tooltip: label.tooltip,
+                label: label.short,
+                tooltip: label.full,
                 image: still,
                 width: stillWidth,
                 height: stillHeight,
@@ -1591,8 +1628,9 @@ class _EpisodeGrid extends StatelessWidget {
           cards.add(
             _EpisodeChip(
               key: ValueKey('episode-chip-$abs'),
-              label: label.badge,
-              tooltip: label.tooltip,
+              // 宽屏直接显示完整名（整理前/整理后两态可见变化），手机保持短集号。
+              label: phone ? label.short : label.full,
+              tooltip: label.full,
               width: chipWidth,
               maxWidth: maxWidth,
               selected: current != null && current == abs,
@@ -1748,11 +1786,13 @@ class _EpisodeChipState extends State<_EpisodeChip> {
     final bg = selected
         ? LcbColors.episodePillSelected
         : (_hover ? LcbColors.hoverPill : LcbColors.episodePill);
-    final style = TextStyle(
-      fontSize: LcbType.body,
-      fontWeight: FontWeight.w600,
-      color: selected ? LcbColors.episodeAccent : LcbColors.text,
-    );
+    final style = DefaultTextStyle.of(context).style.merge(
+          TextStyle(
+            fontSize: LcbType.body,
+            fontWeight: FontWeight.w600,
+            color: selected ? LcbColors.episodeAccent : LcbColors.text,
+          ),
+        );
 
     final painter = TextPainter(
       text: TextSpan(text: widget.label, style: style),
@@ -1761,8 +1801,11 @@ class _EpisodeChipState extends State<_EpisodeChip> {
       textScaler: MediaQuery.textScalerOf(context),
     )..layout();
     // 中文字体在真机上比测量字体略宽，裸 painter.width 刚好卡边时仍会截字；
-    // 多给 8px 容错保证单行装得下完整版本名。电影上限用整行可用宽度，
-    // 剧集/桌面仍收在默认 180px。
+    // 多给 8px 容错保证单行装得下完整名；上限由调用方给（桌面宽屏为整行
+    // 可用宽度，手机剧集直接用四等分等宽槽）。
+    // 必须先合并 DefaultTextStyle：Text 渲染时会继承主题字体（如
+    // Microsoft YaHei UI），只用裸 style 测量会按回退字体算窄，桌面端
+    // 长集名就会像 `S01E21 [1.5…` 一样被截断。
     const fitSlack = 8.0;
     final cap = widget.maxWidth ?? _maxWidth;
     final width = widget.width ??

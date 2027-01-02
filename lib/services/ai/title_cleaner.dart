@@ -28,6 +28,18 @@ class CleanedTitle {
   bool get hasEpisode => episode != null;
 }
 
+/// 搜索结果净化后的结构结果：片名 + 更新状态备注。
+class CleanedSearchTitle {
+  const CleanedSearchTitle({required this.title, required this.note});
+
+  /// 干净片名（季号如「第2季」保留在片名里）。
+  final String title;
+  /// 更新状态短备注（「更新至第111集」「全40集」），没有则为空串。
+  final String note;
+
+  bool get hasNote => note.isNotEmpty;
+}
+
 class TitleCleaner {
   TitleCleaner._();
 
@@ -68,6 +80,80 @@ class TitleCleaner {
 
   /// 净化片名/搜索结果标题：去符号、去标签、去季集号，只留片名。
   static String cleanTitle(String raw) => parse(raw).name;
+
+  /// 搜索结果标题净化（纯本地规则，对齐原版）：盘搜等「扫码【更新至第111集】xxx」
+  /// 整理成「片名 + 更新状态」两部分。
+  static final RegExp _searchUpdating = RegExp(
+    r'(?:更新至|更新到|更至|连载至|更新)\s*第?\s*(\d+)\s*([集话話期])?',
+  );
+  static final RegExp _searchFullSet = RegExp(
+    r'全\s*(\d+)\s*([集话話期])',
+  );
+  /// 网盘推广词、括号、符号、清晰度前缀、链接、扩展名整串剔除。
+  static final RegExp _searchNoise = RegExp(
+    r'[【】\[\]（）()《》{}|#@*%~★☆●◆✦▶►💥🔥]|'
+    r'扫码|更新至|更新到|更至|连载至|完结|全\s*\d+\s*[集话話期]|'
+    r'夸克|阿里|百度|网盘|迅雷|天翼|移动云|合集|'
+    r'https?://\S+|\.(?:mkv|mp4|avi|mov|ts)\b|'
+    r'\b(?:UC|115|4K|8K|HDR10?\+?|DV|1080P?|2160P?)\b',
+    caseSensitive: false,
+  );
+  /// 括号里或独立写出的年份，如「(2025)」。
+  static final RegExp _searchYear = RegExp(
+    r'[（(]\s*(?:19|20)\d{2}\s*[)）]|\s+(?:19|20)\d{2}\s*$',
+  );
+  /// 中文字符之间插入的符号与空格，如「生%活*大 爆*炸」。
+  static final RegExp _searchCjkFiller = RegExp(
+    r'([\u4e00-\u9fff])[ \t%*#@^~|+=._\-]+(?=[\u4e00-\u9fff])',
+  );
+
+  /// 搜索结果标题净化：返回干净片名与提取出的更新状态。
+  static CleanedSearchTitle cleanSearch(String raw) {
+    final original = raw.trim();
+    if (original.isEmpty) {
+      return const CleanedSearchTitle(title: '', note: '');
+    }
+
+    var text = original;
+    String note = '';
+
+    final upd = _searchUpdating.firstMatch(text);
+    if (upd != null) {
+      final unit = upd.group(2) ?? '集';
+      note = '更新至第${upd.group(1)}$unit';
+      text = text.replaceFirst(_searchUpdating, ' ');
+    } else {
+      final full = _searchFullSet.firstMatch(text);
+      if (full != null) {
+        final unit = full.group(2) ?? '集';
+        note = '全${full.group(1)}$unit';
+        text = text.replaceFirst(_searchFullSet, ' ');
+      }
+    }
+
+    // 去掉噪声词、清晰度标签、残留集号（SxxExx 整段去掉，第N季保留）。
+    text = text
+        .replaceAll(_searchYear, ' ')
+        .replaceAll(_searchNoise, ' ')
+        .replaceAll(_qualityTag, ' ')
+        .replaceAll(_sxxexx, ' ')
+        .replaceAllMapped(_cnSeasonEpisode, (m) => ' \u0000第${m.group(1)}季\u0000 ')
+        .replaceAll(_episodeOnly, ' ');
+    // 汉字间插入的符号/空格反复剥到稳定（相邻字符会互相重叠）。
+    for (var i = 0; i < 3; i++) {
+      final next = text.replaceAllMapped(_searchCjkFiller, (m) => m.group(1)!);
+      if (next == text) break;
+      text = next;
+    }
+    final cleaned = _collapse(text.replaceAll('\u0000', '')).replaceAll(
+      RegExp(r'^[\s\-·,，。:：]+|[\s\-·,，。:：]+$'),
+      '',
+    );
+    return CleanedSearchTitle(
+      title: cleaned.isEmpty ? original : cleaned,
+      note: note,
+    );
+  }
 
   /// 解析标题，给出片名、季集号与规范展示文本。
   static CleanedTitle parse(String raw) {
@@ -117,16 +203,57 @@ class TitleCleaner {
     );
   }
 
+  /// 资源大小 token，如 `[2.02GB]` / `1.57 GB`。
+  static final RegExp _sizeToken = RegExp(
+    r'[\[【（(]?\s*(\d+(?:\.\d+)?)\s*(GB|MB|KB)\s*[\]】）)]?',
+    caseSensitive: false,
+  );
+
+  /// 从原始文件名取出资源大小，规范成 `2.02GB`；没有则返回 null。
+  static String? extractSize(String raw) {
+    final m = _sizeToken.firstMatch(raw);
+    if (m == null) return null;
+    return '${m.group(1)}${m.group(2)!.toUpperCase()}';
+  }
+
+  static final RegExp _fileNameExt = RegExp(
+    r'\.(?:mp4|mkv|avi|mov|ts|rmvb|flv|wmv|m4v)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _hasCjk = RegExp(r'[\u4e00-\u9fff]');
+  static final RegExp _hasLatin = RegExp(r'[A-Za-z]');
+
+  /// 原始集名是否网盘文件名式：带 SxxExx / 体积 / 扩展名，或纯拉丁串。
+  /// 这类名字里的「片名」只是拼音缩写或噪声，整理后要用详情页标题替换。
+  static bool looksLikeFileName(String raw) {
+    if (_sizeToken.hasMatch(raw)) return true;
+    if (_sxxexx.hasMatch(raw)) return true;
+    if (_fileNameExt.hasMatch(raw)) return true;
+    return !_hasCjk.hasMatch(raw) && _hasLatin.allMatches(raw).length >= 6;
+  }
+
   /// 集名净化：认出季集号并按 [onlyEpisodeNumber] 决定展示形态。
   /// 认不出集号时按 [index]（从 0 起）顺序对应，输出「第 N 集」。
+  ///
+  /// [raw] 是网盘文件名时（如 `Liao.Zhai.2026.S01E01... [2.02GB]`），片名只是
+  /// 拼音/噪声，详情页标题已有剧名，整理后只留规范季集号；[keepSize] 为真时
+  /// 再把源文件名里的体积附在末尾（`S01E01 [2.02GB]`）。
   static String cleanEpisode(
     String raw, {
     required int index,
     bool onlyEpisodeNumber = false,
+    bool keepSize = false,
   }) {
     final parsed = parse(raw);
     final ep = parsed.episode ?? index + 1;
     if (onlyEpisodeNumber) return '第$ep集';
+    if (looksLikeFileName(raw)) {
+      final tail = parsed.episode == null
+          ? '第$ep集'
+          : _compose('', parsed.season, ep);
+      final size = keepSize ? extractSize(raw) : null;
+      return size == null ? tail : '$tail [$size]';
+    }
     if (parsed.episode == null) {
       // 原标题没有集号：去掉噪声后按列表顺序补一个集号。
       final name = parsed.name;

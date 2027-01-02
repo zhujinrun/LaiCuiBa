@@ -181,6 +181,77 @@ void main() {
       );
       expect(fake.requests.length, greaterThan(before));
     });
+
+    test('self-hosted sources get a longer timeout than the official API', () {
+      expect(
+        danmakuTimeoutFor(DanmakuSource.builtin),
+        const Duration(seconds: 10),
+      );
+      const selfHosted = DanmakuSource(
+        id: 'douer',
+        name: '豆儿弹幕',
+        baseUrl: 'http://127.0.0.1:9321/douer',
+      );
+      // 本机 LogVar 首次按片名检索实测 20 秒上下，10 秒会把第一次固定判成超时。
+      expect(danmakuTimeoutFor(selfHosted), const Duration(seconds: 30));
+    });
+
+    test('searchAnimes returns resources with their episode lists', () async {
+      fake = await FakeDanmaku.start();
+      final service = DanmakuService();
+      final animes = await service.searchAnimes(fake.source(), '三体');
+      expect(animes, hasLength(1));
+      expect(animes.single.title, FakeDanmaku.anime);
+      expect(animes.single.episodes.single.episodeId, FakeDanmaku.episodeId);
+      // 选择弹幕页按片名搜，不带 episode。
+      expect(fake.requests.single, isNot(contains('episode=')));
+    });
+
+    test('loadSelected fetches the chosen episode without matching again',
+        () async {
+      fake = await FakeDanmaku.start();
+      final service = DanmakuService();
+      const match = DanmakuMatch(
+        episodeId: FakeDanmaku.episodeId,
+        animeTitle: FakeDanmaku.anime,
+        episodeTitle: '第3话',
+      );
+      final out = await service.loadSelected(
+        source: fake.source(),
+        match: match,
+      );
+      expect(out.hasContent, isTrue);
+      expect(out.episode!.comments, hasLength(3));
+      expect(
+        fake.requests.single,
+        contains('/api/v2/comment/${FakeDanmaku.episodeId}'),
+      );
+    });
+
+    test('askableDanmakuSources skips disabled and credential-less official ones',
+        () {
+      const custom = DanmakuSource(
+        id: 'c',
+        name: '自建',
+        baseUrl: 'https://dm.example.com',
+      );
+      expect(askableDanmakuSources(const [DanmakuSource.builtin]), isEmpty);
+      expect(
+        askableDanmakuSources([DanmakuSource.builtin, custom]).single.id,
+        'c',
+      );
+      expect(askableDanmakuSources([custom.copyWith(enabled: false)]), isEmpty);
+      const withKey = DanmakuSource(
+        id: 'dandanplay',
+        name: '弹弹play',
+        appId: 'a',
+        appSecret: 'b',
+      );
+      expect(
+        askableDanmakuSources(const [withKey]).single.id,
+        'dandanplay',
+      );
+    });
   });
 
   group('DanmakuSource.parse helpers', () {

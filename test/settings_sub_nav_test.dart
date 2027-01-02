@@ -34,12 +34,7 @@ import 'package:lai_cui_ba/services/tvbox_host.dart'
     show TvBoxHost, TvBoxPhase, TvBoxStatus;
 import 'package:lai_cui_ba/services/ui_locale.dart';
 import 'package:lai_cui_ba/ui/pages/settings_page.dart'
-    show
-        aiTranslationDialogCloseKey,
-        aiTranslationDialogConfirmKey,
-        aiTranslationDialogShellKey,
-        widgetAddressDialogCloseKey,
-        widgetAddressDialogShellKey;
+    show widgetAddressDialogCloseKey, widgetAddressDialogShellKey;
 import 'package:lai_cui_ba/ui/widgets/choice_dialog.dart' show LcbChoiceDialog;
 import 'package:lai_cui_ba/ui/widgets/input_dialog.dart' show LcbInputDialog;
 import 'package:lai_cui_ba/ui/widgets/input_number_dialog.dart'
@@ -162,84 +157,32 @@ void main() {
     expect(find.byIcon(Icons.arrow_back), findsNothing);
   });
 
-  testWidgets('播放 → 字幕 → 字幕网站三级可达，逐级返回不跳级', (tester) async {
+  testWidgets('账号管理 → 字幕网站 → 添加字幕网站可达，逐级返回不跳级', (tester) async {
     await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-
-    // 入口行被 53a6acb 误删后，这两行在播放页完全消失。
-    expect(find.text('字幕'), findsOneWidget);
-    await tester.ensureVisible(find.text('字幕'));
+    await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
+    await tester.tap(find.text('账号管理'));
     await tester.pumpAndSettle();
 
-    expect(find.text('默认字幕'), findsOneWidget);
+    // 「字幕网站」入口已从播放 > 字幕 并到账号管理（原版全部字幕功能在这里）。
     await tester.ensureVisible(find.text('字幕网站'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('字幕网站'));
     await tester.pumpAndSettle();
 
     expect(find.text('添加字幕网站'), findsOneWidget);
+    expect(find.text('自定义搜索源'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
-    expect(find.text('默认字幕'), findsOneWidget);
-
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
-    expect(find.text('默认倍速'), findsOneWidget);
-  });
-
-  testWidgets('播放 → 字幕 → AI 翻译弹框复用共享外壳，保存写回真实配置', (tester) async {
-    await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-    await tester.ensureVisible(find.text('字幕'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('AI 翻译'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('AI 翻译'));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(aiTranslationDialogShellKey), findsOneWidget);
-    expect(find.byKey(aiTranslationDialogCloseKey), findsOneWidget);
-    expect(find.byKey(aiTranslationDialogConfirmKey), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(aiTranslationDialogShellKey),
-        matching: find.text('取消'),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(aiTranslationDialogShellKey),
-        matching: find.byType(TextField),
-      ),
-      findsNWidgets(4),
-    );
-
-    final keyField = find.byWidgetPredicate(
-      (widget) =>
-          widget is TextField &&
-          (widget.decoration?.labelText ?? '').contains('API Key'),
-    );
-    await tester.enterText(keyField, 'translation-key');
-    await tester.tap(find.byKey(aiTranslationDialogConfirmKey));
-    await tester.pumpAndSettle();
-
-    final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
-    expect(store.settings.aiApiKey, 'translation-key');
-    expect(find.byKey(aiTranslationDialogShellKey), findsNothing);
+    expect(find.text('资料与网络'), findsOneWidget);
   });
 
   testWidgets('字幕网站 → 添加字幕网站弹框复用共享外壳，保存写入真实配置', (tester) async {
     await _pumpApp(tester, height: 2600);
-    await _openPlayback(tester);
-    await tester.ensureVisible(find.text('字幕'));
+    await tester.tap(find.text('设置').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('字幕'));
+    await tester.tap(find.text('账号管理'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('字幕网站'));
     await tester.pumpAndSettle();
@@ -266,13 +209,22 @@ void main() {
     final urlField = find.byWidgetPredicate(
       (widget) => widget is TextField && widget.decoration?.labelText == '搜索地址',
     );
+    final headersField = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == '请求头（选填）',
+    );
     await tester.enterText(nameField, '测试站');
     await tester.enterText(urlField, 'https://example.com/api?q={query}');
+    await tester.enterText(headersField, 'X-Api-Key: demo-key');
     await tester.tap(find.byKey(subtitleSiteDialogConfirmKey));
     await tester.pumpAndSettle();
 
     final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
-    expect(store.settings.subtitleSites.any((e) => e['name'] == '测试站'), isTrue);
+    final saved = store.settings.subtitleSites
+        .where((e) => e['name'] == '测试站')
+        .toList();
+    expect(saved.length, 1);
+    expect((saved.single['headers'] as Map)['X-Api-Key'], 'demo-key');
     expect(find.byKey(subtitleSiteDialogShellKey), findsNothing);
   });
 
@@ -348,6 +300,8 @@ void main() {
     expect(find.text('服务商'), findsOneWidget);
     expect(find.text('OpenAI'), findsOneWidget);
     expect(find.text('集名与标题净化'), findsOneWidget);
+    // 是否用 AI 由大模型是否配置决定，界面不再有单独的「AI 集名」开关。
+    expect(find.text('AI 集名'), findsNothing);
     expect(find.text('详情页集名净化'), findsOneWidget);
     expect(find.text('集名乱序自动整理'), findsOneWidget);
     expect(find.text('显示方式'), findsOneWidget);
@@ -368,7 +322,7 @@ void main() {
     expect(find.text('保存并测试'), findsOneWidget);
 
     // 逐字说明，确认不是旧的单行占位。
-    expect(find.textContaining('网盘资源常常把剧名乱来乱序审核'), findsOneWidget);
+    expect(find.textContaining('网盘资源常把剧名写乱来躲审核'), findsOneWidget);
     expect(find.textContaining('代码没变不会重复检测'), findsOneWidget);
     expect(find.textContaining('费用按服务商的计价'), findsOneWidget);
   });
@@ -615,7 +569,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(store.settings.skipIntroOutro, isFalse);
-    expect(find.text('已关闭'), findsOneWidget);
+    expect(
+      find.text('全局默认已关闭：未单独设置的剧不跳，本剧设置仍生效'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('跳过片头片尾关闭后，片头/片尾时长禁用并在重开后保留已设值', (tester) async {
@@ -635,7 +592,8 @@ void main() {
     expect(store.settings.introSkipMs, 90000);
     expect(find.text('90 秒'), findsOneWidget);
 
-    // 关闭总开关：两行变「未启用」且去掉可点箭头，点击不再弹输入框。
+    // 关闭全局默认：两行禁用并标注「开启后生效」，已设的 90 秒保留显示但
+    // 不可编辑，点击不再弹输入框。
     await tester.ensureVisible(
       find.byKey(const Key('lcb_row_skip_intro_outro')),
     );
@@ -643,9 +601,8 @@ void main() {
     await tester.tap(find.text('跳过片头片尾'));
     await tester.pumpAndSettle();
     expect(store.settings.skipIntroOutro, isFalse);
-    expect(find.text('未启用'), findsNWidgets(2));
-    expect(find.text('需先开启「跳过片头片尾」'), findsNWidgets(2));
-    expect(find.text('90 秒'), findsNothing);
+    expect(find.text('全局默认已关闭，开启后生效'), findsNWidgets(2));
+    expect(find.text('90 秒'), findsOneWidget);
     for (final key in ['lcb_row_skip_intro', 'lcb_row_skip_outro']) {
       expect(
         find.descendant(
@@ -671,7 +628,7 @@ void main() {
     await tester.tap(find.text('跳过片头片尾'));
     await tester.pumpAndSettle();
     expect(store.settings.skipIntroOutro, isTrue);
-    expect(find.text('未启用'), findsNothing);
+    expect(find.text('全局默认已关闭，开启后生效'), findsNothing);
     expect(find.text('90 秒'), findsOneWidget);
   });
 
@@ -2418,6 +2375,7 @@ void main() {
     final bottom = [
       '倍速',
       '字幕',
+      '弹幕',
       '比例',
       '画面',
       '信息',
@@ -2452,6 +2410,11 @@ void main() {
       findsNWidgets(top.length + bottom.length + hidden.length),
     );
     expect(find.byIcon(CupertinoIcons.chevron_forward), findsNothing);
+    // 编辑器里的图标与播放页真实按钮一致：AI 诊断 smart_toy、选集列表图标。
+    expect(find.byIcon(Icons.smart_toy), findsOneWidget);
+    expect(find.byIcon(Icons.format_list_bulleted), findsOneWidget);
+    expect(find.byIcon(Icons.medical_information), findsNothing);
+    expect(find.byIcon(Icons.list_alt), findsNothing);
 
     final store = tester.widget<StoreScope>(find.byType(StoreScope)).notifier!;
     expect(store.settings.playerButtonLayout.isDefault, isTrue);
@@ -2545,7 +2508,7 @@ void main() {
     expect(store.settings.playerButtonLayout.bottom.take(3).toList(), [
       'subtitle',
       'rate',
-      'aspect',
+      'danmaku',
     ]);
     expect(yOf('字幕'), lessThan(yOf('倍速')));
 

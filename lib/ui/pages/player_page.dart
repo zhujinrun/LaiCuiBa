@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -22,7 +23,9 @@ import '../../services/danmaku/source_danmaku.dart';
 import '../../services/hls_clean_proxy.dart';
 import '../../services/playback_clock.dart';
 import '../../services/picture.dart';
+import '../../services/player_orientation.dart';
 import '../../services/player_info.dart';
+import '../../services/player/anime4k_shader.dart';
 import '../../services/player/boss_key.dart';
 import '../../services/player/gesture_position.dart';
 import '../../services/player/keyboard_shortcuts.dart';
@@ -39,11 +42,10 @@ import '../cat_panel_launcher.dart' show openCatPanel;
 import '../widgets/skip_panel.dart';
 import '../widgets/cast_sheet.dart';
 import '../widgets/danmaku_panel.dart';
+import '../widgets/danmaku_pick_panel.dart';
 import '../widgets/info_panel.dart';
-import '../widgets/choice_dialog.dart' show showLcbChoiceDialog;
-import '../widgets/comments_dialog.dart';
-import '../widgets/kernel_dialog.dart';
-import '../widgets/subtitle_search_dialog.dart';
+import '../widgets/player_comments_drawer.dart';
+import '../widgets/kernel_panel.dart';
 import '../widgets/subtitle_style.dart';
 import '../widgets/track_panel.dart';
 import '../widgets/picture_panel.dart';
@@ -59,7 +61,6 @@ import '../widgets/episode_panel.dart';
 import '../widgets/playback_diagnose_sheet.dart';
 import '../widgets/playback_error_overlay.dart';
 import '../widgets/subtitle_panel.dart';
-import 'package:lai_cui_ba/ui/widgets/remote_dialog_scope.dart';
 import '../widgets/remote_focusable.dart';
 
 /// 窗口管理（最小化 / 最大化 / 全屏 / 小窗 / 关闭）是桌面专属能力，
@@ -136,6 +137,14 @@ enum PlayerEscapeTarget { panel, player }
 PlayerEscapeTarget playerEscapeTarget({required bool panelOpen}) =>
     panelOpen ? PlayerEscapeTarget.panel : PlayerEscapeTarget.player;
 
+/// 播放页顶栏 + 底栏是否显示：弹幕面板 / 选择弹幕抽屉打开时整条让位，
+/// 免得面板压在底栏上；打开失败时钉住，保证返回和重试摸得到。
+bool playerChromeVisible({
+  required bool controlsVisible,
+  required bool hasOpenError,
+  required bool panelHidesChrome,
+}) => (controlsVisible || hasOpenError) && !panelHidesChrome;
+
 /// 弹幕的初始状态只由设置页的「默认显示弹幕」决定。
 /// 抽成顶层函数是为了在没有 libmpv 的测试环境里也能验证这条接线。
 bool initialDanmakuOn(bool configured) => configured;
@@ -184,6 +193,88 @@ Map<String, String> mpvKernelProps({
   };
 }
 
+/// 播放页视频画框的尺寸：固定比例档在屏幕内按该比例取最大居中矩形，
+/// 其余档占满整屏（画面怎么缩放交给 `Video` 的 `BoxFit`）。
+///
+/// 固定比例不能交给 `Video(aspectRatio: ...)`：media_kit_video 2.0.1 的
+/// `VideoViewParameters.copyWith` 写成 `aspectRatio ?? this.aspectRatio`，
+/// 从 16:9 / 4:3 / 1:1 / 9:16 切回「自适应」时传 null 清不掉旧比例，画面会
+/// 一直卡在上一个固定比例。改为自己算画框 + `BoxFit.fill` 拉伸填满，切换
+/// 档位只改尺寸与 BoxFit，不依赖那个清不掉的字段。
+Size playerVideoFrame(AspectMode mode, Size screen) {
+  final ratio = mode.ratio;
+  if (ratio == null || screen.width <= 0 || screen.height <= 0) return screen;
+  if (screen.width / screen.height > ratio) {
+    // 屏幕比目标比例更宽：高度铺满，左右留黑。
+    return Size(screen.height * ratio, screen.height);
+  }
+  // 屏幕比目标比例更窄或正好：宽度铺满，上下留黑。
+  return Size(screen.width, screen.width / ratio);
+}
+
+/// 视频自身的 `BoxFit`：固定比例档要把原画面拉伸填满强制画框（[BoxFit.fill]），
+/// 其余档沿用档位自己的 BoxFit（自适应 contain / 裁剪 cover / 拉伸 fill 等）。
+BoxFit playerVideoBoxFit(AspectMode mode) =>
+    mode.ratio != null ? BoxFit.fill : mode.boxFit;
+
+/// 「黑边虚化」的背景层：拿同一路视频纹理放大铺满整屏再模糊，垫在主画面
+/// 下面。比例对不上时（自适应留黑边 / 固定比例只占中间一块），透出来的就是
+/// 这层虚化画面；主画面铺满时它被完全盖住，不影响画面。
+///
+/// 直接读 `VideoController.id / rect` 自己铺 `Texture`，不再套一个 `Video`
+/// 组件：`Video` 会再挂一套字幕层与常亮锁，而且黑边处它自己的底色不透明，
+/// 透不出下面这层。
+class _LetterboxBlurBackdrop extends StatelessWidget {
+  const _LetterboxBlurBackdrop({required this.controller});
+
+  final VideoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ClipRect(
+        child: Transform.scale(
+          // 模糊会把边缘吃掉一圈；放大一点把透明边推到屏外，四边不留暗边。
+          scale: 1.18,
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: 28,
+              sigmaY: 28,
+              tileMode: TileMode.decal,
+            ),
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: ValueListenableBuilder<Rect?>(
+                valueListenable: controller.rect,
+                builder: (context, rect, _) => ValueListenableBuilder<int?>(
+                  valueListenable: controller.id,
+                  builder: (context, id, _) {
+                    if (id == null ||
+                        rect == null ||
+                        rect.width <= 1 ||
+                        rect.height <= 1) {
+                      return const SizedBox.shrink();
+                    }
+                    return SizedBox(
+                      width: rect.width,
+                      height: rect.height,
+                      child: Texture(
+                        textureId: id,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 播放页 — 全屏视频播放。
 ///
 /// Renders the video through media_kit's libmpv backend and paints a minimal
@@ -218,7 +309,6 @@ class PlayerPage extends StatefulWidget {
     this.resume,
     this.skipGlobal = SkipRule.none,
     this.skipOverride = SkipOverride.none,
-    this.skipEnabled = true,
     this.onSkip,
     this.initialVolume = 100,
     this.initialRate = 1.0,
@@ -227,9 +317,17 @@ class PlayerPage extends StatefulWidget {
     this.verticalEpisodeSwitch = false,
     this.twoFingerEpisodeSwitch = false,
     this.aspectFit = 'fit',
+    this.playerOrientation = 'auto',
     this.pictureAdjust = PictureAdjust.none,
+    this.picturePresets = const [],
+    this.anime4k = false,
+    this.letterboxBlur = false,
     this.onAspectFit,
+    this.onPlayerOrientation,
     this.onPictureAdjust,
+    this.onPicturePresetsChanged,
+    this.onAnime4kChanged,
+    this.onLetterboxBlurChanged,
     this.infoFields = const [],
     this.miniProgress = false,
     this.infoPositions = const {},
@@ -238,13 +336,20 @@ class PlayerPage extends StatefulWidget {
     this.subtitlePref = SubtitlePref.auto,
     this.subtitlePriority = 'follow',
     this.subtitleSize = LcbSubtitleStyle.standard,
+    this.subtitleStyle = const SubtitleStylePref(),
     this.secondarySubtitle = SecondarySubtitle.off,
     this.initialSubtitleFile,
     this.danmakuSources = const [],
     this.danmakuEnabled = false,
+    this.danmakuAutoMatch = true,
+    this.danmakuPreferBuiltin = true,
+    this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
     this.onDanmakuChanged,
+    this.onDanmakuAutoMatchChanged,
+    this.onDanmakuPreferBuiltinChanged,
+    this.onDanmakuStyleChanged,
     this.onDanmakuBlockTop,
     this.onDanmakuBlockBottom,
     this.buttonsIcon = false,
@@ -263,8 +368,6 @@ class PlayerPage extends StatefulWidget {
     this.onDecoderModeChanged,
     this.autoSwitchSource = false,
     this.onAutoSwitchLine,
-    this.onIntroEnd,
-    this.onOutroLength,
     this.aiConfig,
     this.danmakuService,
     this.lines = const [],
@@ -281,6 +384,7 @@ class PlayerPage extends StatefulWidget {
     this.onFinished,
     this.onDurationChanged,
     this.onSubtitleFile,
+    this.onOpenSubtitleSites,
     this.preloadNotice,
     this.awake,
     this.bossKey,
@@ -347,13 +451,9 @@ class PlayerPage extends StatefulWidget {
   /// derived here so the two halves cannot drift out of sync in the caller.
   final SkipOverride skipOverride;
 
-  /// The 跳过片头片尾 master switch, so the panel can explain why a pick would
-  /// have no effect instead of silently doing nothing.
-  final bool skipEnabled;
-
-  /// Called when the viewer picks an intro/outro for this work. The caller
-  /// persists it and rebuilds with the merged [skip], which the clock adopts
-  /// mid-session.
+  /// Called when the viewer picks an intro/outro for this work — from the panel
+  /// or the top-bar 片头 / 片尾 buttons. The caller persists it and rebuilds
+  /// with the merged skip, which the clock adopts mid-session.
   final ValueChanged<SkipOverride>? onSkip;
 
   /// Volume (0-150, default 100) and speed to open with — the values the last session was
@@ -375,15 +475,31 @@ class PlayerPage extends StatefulWidget {
   /// 「双指滑动换集」：两指纵滑换集，开启后单指只保留音量/亮度手势。
   final bool twoFingerEpisodeSwitch;
 
-  /// 画面比例短码（`AspectMode.slug`）。映射成 `BoxFit` 交给 `Video`。
+  /// 画面比例短码（`AspectMode.slug`）。映射成 `BoxFit` / 固定比例交给 `Video`。
   final String aspectFit;
+
+  /// 屏幕方向短码（`PlayerOrientationMode.slug`），默认 `auto`。
+  final String playerOrientation;
 
   /// 画面调节五个量的当前值（亮度/对比度/饱和度/色相/伽马），值域 -100..100。
   final PictureAdjust pictureAdjust;
 
+  /// 用户自己保存的画面调节预设（内置三档在 [PicturePreset.builtIns]）。
+  final List<PicturePreset> picturePresets;
+
+  /// 「Anime4K 增强」与「黑边虚化」两个效果开关的当前值。
+  final bool anime4k;
+  final bool letterboxBlur;
+
   /// 改画面比例 / 调节时通知上层持久化。
   final ValueChanged<String>? onAspectFit;
+
+  /// 屏幕方向档位变化时回调上层持久化。
+  final ValueChanged<String>? onPlayerOrientation;
   final ValueChanged<PictureAdjust>? onPictureAdjust;
+  final ValueChanged<List<PicturePreset>>? onPicturePresetsChanged;
+  final ValueChanged<bool>? onAnime4kChanged;
+  final ValueChanged<bool>? onLetterboxBlurChanged;
 
   /// 常驻信息浮层要显示的信息（有序）。空 = 不显示。这些信息来自 mpv 内核，
   /// 帧率/码率拿不到时显示 `--`（原版 ExoPlayer 也是这么处理的）。
@@ -408,6 +524,9 @@ class PlayerPage extends StatefulWidget {
   /// 所以这个值直接进 `Video` 的 `subtitleViewConfiguration`。
   final int subtitleSize;
 
+  /// 字幕样式偏好（颜色、描边、位置、字体、开关），实时驱动画面渲染。
+  final SubtitleStylePref subtitleStyle;
+
   /// 次字幕：显示在画面上方，和主字幕组成双语对照。关掉就一条都不画。
   final SecondarySubtitle secondarySubtitle;
 
@@ -419,11 +538,26 @@ class PlayerPage extends StatefulWidget {
   /// 关掉时一个请求都不发。
   final List<DanmakuSource> danmakuSources;
   final bool danmakuEnabled;
+
+  /// 自动匹配弹幕：开着时进播放页 / 换集自动按片名集数匹配；关掉后只有在
+  /// 「选择弹幕」里手动选过一集才显示弹幕。
+  final bool danmakuAutoMatch;
+
+  /// 优先用视频自带的弹幕：源或平台自带弹幕时先用它，没有再用软件弹幕源。
+  final bool danmakuPreferBuiltin;
+
+  /// 弹幕样式（不透明度/字号/粗细/描边/显示区域/滚动时长/炫彩/覆盖黑边），
+  /// 面板里改完写回设置。
+  final DanmakuStyle danmakuStyle;
+
   final bool danmakuBlockTop;
   final bool danmakuBlockBottom;
 
   /// 底栏弹幕开关切换后写回设置，让下次进播放页沿用同一状态。
   final ValueChanged<bool>? onDanmakuChanged;
+  final ValueChanged<bool>? onDanmakuAutoMatchChanged;
+  final ValueChanged<bool>? onDanmakuPreferBuiltinChanged;
+  final ValueChanged<DanmakuStyle>? onDanmakuStyleChanged;
   final ValueChanged<bool>? onDanmakuBlockTop;
   final ValueChanged<bool>? onDanmakuBlockBottom;
 
@@ -453,8 +587,6 @@ class PlayerPage extends StatefulWidget {
   final int mpvMaxBufferSeconds;
   final String mpvRenderer;
   final ValueChanged<String>? onDecoderModeChanged;
-  final ValueChanged<Duration>? onIntroEnd;
-  final ValueChanged<Duration>? onOutroLength;
 
   /// AI 字幕翻译配置；null 表示用户还没填 Key。
   final AiTranslationConfig? aiConfig;
@@ -519,6 +651,9 @@ class PlayerPage extends StatefulWidget {
   /// 「下载的字幕记在这一集上，下次播这一集会自动挂上」）。
   final ValueChanged<String?>? onSubtitleFile;
 
+  /// 字幕搜索里点「未设置字幕网站（点这里）」时跳转设置页；为空则只提示路径。
+  final VoidCallback? onOpenSubtitleSites;
+
   /// 短剧预载状态提示（正在预载 / 失败重试 / 未完成等），由 shell 写入，
   /// 本页监听后走统一的顶部临时提示。null 表示不显示。
   final ValueNotifier<String>? preloadNotice;
@@ -553,7 +688,10 @@ class PlayerPage extends StatefulWidget {
 enum _PlayerPanel {
   subtitle,
   danmaku,
+  danmakuPick,
+  comments,
   info,
+  kernel,
   skip,
   aspect,
   picture,
@@ -572,10 +710,11 @@ class _PlayerPageState extends State<PlayerPage> {
 
   /// The rule in force right now, and the one the clock was last told about.
   ///
-  /// The master switch gates the merge as well, so a work's own override can
-  /// never outlive "跳过片头片尾: 关" — otherwise turning the feature off in
-  /// settings would leave some shows still jumping.
-  SkipRule get _mergedSkip => widget.isLive || !widget.skipEnabled
+  /// [skipGlobal] is already the global *default*: empty when the settings
+  /// toggle is off or nothing was set. A work's own override still applies on
+  /// top of it, so turning the global default off only stops works that never
+  /// set anything of their own.
+  SkipRule get _mergedSkip => widget.isLive
       ? SkipRule.none
       : widget.skipGlobal.mergeOverride(widget.skipOverride);
   late SkipRule _appliedSkip = _mergedSkip;
@@ -634,7 +773,6 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _externalPath;
   String? _externalLabel;
   bool _externalAttached = false;
-  bool _pickingSubtitle = false;
 
   /// 右下角那一个槽位：倍速 / 字幕 / 弹幕 / 信息 / 片头片尾 / 比例 / 画面 / 选集
   /// 同时只会开一个，所以存的是「现在开着哪个」而不是各管各的 bool。
@@ -652,7 +790,12 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 画面比例与调节的当前值。比例从 widget 进来，调节滑一下改一下（同时下发
   /// mpv 属性 + 通知上层持久化），不额外存一份会漂移的状态。
   late String _aspectFit = widget.aspectFit;
+  late PlayerOrientationMode _orientation =
+      PlayerOrientationMode.parse(widget.playerOrientation);
   late PictureAdjust _adjust = widget.pictureAdjust;
+  late List<PicturePreset> _presets = widget.picturePresets;
+  late bool _anime4k = widget.anime4k;
+  late bool _letterboxBlur = widget.letterboxBlur;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -734,6 +877,16 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _danmakuLoading = false;
   bool _danmakuAsked = false;
   String? _danmakuNote;
+  DanmakuMatch? _danmakuMatch;
+  String? _danmakuSourceName;
+
+  // 「选择弹幕」面板：按片名搜资源 → 展开分集 → 点一集手动取弹幕。
+  String _danmakuPickQuery = '';
+  List<DanmakuAnime> _danmakuPickAnimes = const [];
+  String? _danmakuPickExpanded;
+  String? _danmakuPickError;
+  bool _danmakuPickSearching = false;
+  int? _danmakuPickPickingId;
 
   bool _fullScreen = false;
   bool _miniWindow = false;
@@ -747,8 +900,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _portraitWhenEntered = true;
   String _tvModeWhenEntered = 'auto';
   late String _decoderMode;
-  double _danmakuOpacity = 0.92;
-  double _danmakuFontSize = 22;
+  late DanmakuStyle _danmakuStyle;
   DlnaDevice? _castDevice;
   Rect? _savedBounds;
 
@@ -794,6 +946,8 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
     _danmakuOn = initialDanmakuOn(widget.danmakuEnabled);
+    _danmakuStyle = widget.danmakuStyle;
+    _danmakuPickQuery = widget.title;
     final notice = widget.preloadNotice;
     if (notice != null) {
       _preloadNoticeListener = () {
@@ -852,6 +1006,10 @@ class _PlayerPageState extends State<PlayerPage> {
       if (_dw == p.dw && _dh == p.dh) return;
       _dw = p.dw;
       _dh = p.dh;
+      // 自动档要等拿到画面尺寸才能决定横/竖屏；拿到后立即套用。
+      if (_orientation == PlayerOrientationMode.auto) {
+        unawaited(_applyOrientation());
+      }
       if (mounted) setState(() {});
       _probeInfo();
     });
@@ -917,8 +1075,8 @@ class _PlayerPageState extends State<PlayerPage> {
     // A viewer who starts an episode and walks away should come back to a
     // playing episode, not a locked screen.
     _awake.hold();
-    // 弹幕高亮默认关着：进播放页不发任何弹幕请求。设置里的「显示弹幕」只是
-    // 允许，真正开还是关由底栏按钮决定——原版进页面不会先弹一句要 AppId。
+    // 默认关着时不发任何弹幕请求；用户打开「默认显示弹幕」后由
+    // didChangeDependencies 的首次 _loadDanmaku 去要（缺凭据会静默跳过）。
   }
 
   @override
@@ -933,6 +1091,10 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_opened) return;
     _opened = true;
     unawaited(_open());
+    unawaited(_applyOrientation());
+    // 「默认显示弹幕」开着时 _danmakuOn 初始就是 true：必须真去要一次，
+    // 否则按钮亮着、画面一条弹幕也没有。自动匹配关着时只等手动选择。
+    if (_danmakuOn && widget.danmakuAutoMatch) unawaited(_loadDanmaku());
   }
 
   /// 离开播放页 / 退出全屏时恢复的方向锁（见 [playerRestOrientations]）。
@@ -940,6 +1102,26 @@ class _PlayerPageState extends State<PlayerPage> {
         portraitWhenEntered: _portraitWhenEntered,
         tvMode: _tvModeWhenEntered,
       );
+
+  /// 按当前「屏幕方向」档位下发方向偏好；桌面端不改窗口方向。
+  /// 自动档在拿到画面尺寸前不动作；进全屏且尺寸未知时沿用原来的横屏锁。
+  Future<void> _applyOrientation({bool fullScreen = false}) async {
+    if (playerDesktopWindowing()) return;
+    final next = playerOrientationsFor(
+      _orientation,
+      width: _dw,
+      height: _dh,
+    );
+    if (next == null) {
+      if (!fullScreen) return;
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      return;
+    }
+    await SystemChrome.setPreferredOrientations(next);
+  }
 
   Future<void> _applyDecoder() async {
     final platform = _player.platform;
@@ -972,6 +1154,21 @@ class _PlayerPageState extends State<PlayerPage> {
       } on Object {
         // 属性在当前内核不存在时交给 mpv 忽略，不挡住播放。
       }
+    }
+  }
+
+  /// 「覆盖字幕自带样式」在支持 libass 的平台上由 mpv 执行；桌面端没有
+  /// libass，字幕由 Flutter 文本绘制，这个开关已经通过样式模型直接生效。
+  Future<void> _applySubtitleStyleToMpv() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'sub-ass-override',
+        widget.subtitleStyle.overrideAssStyle ? 'force' : 'no',
+      );
+    } on Object {
+      // 属性不存在时交给 mpv 忽略。
     }
   }
 
@@ -1012,33 +1209,70 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
-  /// 原版顶栏 |<：把当前播放点设为片头结束，全集共用。
+  /// 原版顶栏 |<：把当前播放点设为本剧片头。
+  ///
+  /// 写的是**本剧覆盖**（与面板同一份数据），不再改全局默认——在播放页里
+  /// 设的秒数只该对这一部剧生效。
   void _setIntroEnd() {
     if (_duration <= Duration.zero || _position <= Duration.zero) {
       _showNotice('还没有可设置的片头位置');
       return;
     }
-    widget.onIntroEnd?.call(_position);
-    _showNotice('片头：以后每集跳过到 ${_mmss(_position)}');
+    _saveOwnSkip(
+      widget.skipOverride.withIntro(_position.inMilliseconds),
+      ok: '片头：本剧从 ${_mmss(_position)} 开始跳过',
+    );
   }
 
-  /// 原版顶栏 >|：把当前剩余时长设为片尾长度，全集共用。
+  /// 原版顶栏 >|：把当前剩余时长设为本剧片尾长度。
   void _setOutroLength() {
     final remaining = _duration - _position;
     if (remaining <= Duration.zero) {
       _showNotice('已经没有片尾可设置');
       return;
     }
-    widget.onOutroLength?.call(remaining);
-    _showNotice('片尾：以后每集提前 ${remaining.inSeconds} 秒结束');
+    _saveOwnSkip(
+      widget.skipOverride.withOutro(remaining.inMilliseconds),
+      ok: '片尾：本剧提前 ${remaining.inSeconds} 秒结束',
+    );
   }
 
-  void _showComments() => showCommentsDialog(
-        context,
-        title: widget.title,
-        year: widget.badgeItem?.year,
-        posterUrl: widget.badgeItem?.image,
-      );
+  /// 校验并落地一份本剧覆盖。
+  ///
+  /// 越界的值不保存也不改动现有设置——[SkipRule] 的护栏会让整组规则失效，
+  /// 与其静默作废，不如直接说明为什么没记下来。
+  bool _saveOwnSkip(SkipOverride next, {required String ok}) {
+    if (widget.isLive) {
+      _showNotice('直播不支持跳过片头片尾');
+      return false;
+    }
+    final merged =
+        acceptSkipChange(widget.skipGlobal, next, _duration);
+    if (merged == null) {
+      _showNotice('未保存：片头/片尾不符合跳过规则（单项≤片长40%，合计≤50%）');
+      return false;
+    }
+    _adoptSkip(next, merged);
+    _showNotice(ok);
+    return true;
+  }
+
+  /// 立即在当前这一集生效，并把新覆盖交给上层持久化。
+  void _adoptSkip(SkipOverride next, SkipRule merged) {
+    _appliedSkip = merged;
+    _clock.updateSkip(merged);
+    widget.onSkip?.call(next);
+    if (mounted) setState(() {});
+    _pumpClock();
+  }
+
+  void _showComments() {
+    _hideTimer?.cancel();
+    setState(() {
+      _controlsVisible = true;
+      _panel = _PlayerPanel.comments;
+    });
+  }
 
   /// AI 播放诊断：把这一场的真实状态和滚动日志交给用户自己配的大模型。
   /// 没配置 Key 时明确说清楚，不发请求，也不摆一个点了没反应的按钮。
@@ -1115,20 +1349,169 @@ class _PlayerPageState extends State<PlayerPage> {
       sources: widget.danmakuSources,
     );
     if (!mounted) return;
+    final hit = outcome.hasContent ? outcome.episode : null;
     setState(() {
       _danmakuLoading = false;
       _danmakuAsked = true;
-      _danmaku = outcome.episode?.comments ?? const [];
+      _danmaku = hit?.comments ?? const [];
+      _danmakuMatch = hit?.match;
+      _danmakuSourceName = hit?.source.name;
       _danmakuNote = outcome.hasContent ? null : outcome.message;
     });
-    if (outcome.hasContent) {
+    if (hit != null) {
       _showNotice(
         '弹幕已开 · ${_danmaku.length} 条'
-        '（${outcome.episode!.match.label}）',
+        '（${hit.match.label}）',
       );
     } else {
       _showNotice(outcome.message);
     }
+  }
+
+  void _updateDanmakuStyle(DanmakuStyle style) {
+    setState(() => _danmakuStyle = style);
+    widget.onDanmakuStyleChanged?.call(style);
+  }
+
+  /// 弹幕层铺在哪：默认只覆盖视频画面（不含黑边），面板里开了「覆盖整个
+  /// 屏幕（含黑边）」才用整屏矩形。
+  Rect _danmakuStageRect(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    if (_danmakuStyle.coverFullScreen) return Offset.zero & screen;
+    final dw = _dw;
+    final dh = _dh;
+    final aspect = AspectMode.parse(_aspectFit);
+    final video = aspect.ratio != null
+        ? Size(aspect.ratio! * 1000, 1000)
+        : ((dw == null || dh == null || dw <= 0 || dh <= 0)
+              ? null
+              : Size(dw.toDouble(), dh.toDouble()));
+    return danmakuStageRect(
+      screen: screen,
+      video: video,
+      fit: aspect.boxFit,
+    );
+  }
+
+  /// 面板「选择弹幕」行的小字：把未配置 / 加载中 / 当前匹配 / 失败原因都说清楚。
+  String get _danmakuPickSubtitle {
+    if (_danmakuLoading) return '正在加载弹幕…';
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    if (askable.isEmpty) {
+      return widget.danmakuSources.isEmpty ||
+              danmakuSourcesNeedCredentials(widget.danmakuSources)
+          ? '未配置弹幕源，可在 设置 › 弹幕源 中添加'
+          : '弹幕源都已停用';
+    }
+    if (_danmaku.isNotEmpty && _danmakuMatch != null) {
+      final source = _danmakuSourceName == null ? '' : '$_danmakuSourceName · ';
+      return '$source${_danmakuMatch!.label} · ${_danmaku.length} 条';
+    }
+    if (_danmakuNote != null) return _danmakuNote!;
+    if (!widget.danmakuAutoMatch) return '自动匹配已关，点这里手动选一集';
+    return '按片名和集数自动匹配';
+  }
+
+  void _openDanmakuPick() {
+    _hideTimer?.cancel();
+    setState(() {
+      _controlsVisible = true;
+      _panel = _PlayerPanel.danmakuPick;
+      _danmakuPickError = null;
+      _danmakuPickExpanded = null;
+      _danmakuPickAnimes = const [];
+    });
+    if (askableDanmakuSources(widget.danmakuSources).isNotEmpty) {
+      unawaited(_searchDanmakuPick(widget.title));
+    }
+  }
+
+  Future<void> _searchDanmakuPick(String keyword) async {
+    final query = keyword.trim();
+    if (query.isEmpty) return;
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    final source = askable.isEmpty ? null : askable.first;
+    final service = widget.danmakuService;
+    if (source == null) {
+      setState(() {
+        _danmakuPickQuery = query;
+        _danmakuPickAnimes = const [];
+        _danmakuPickError = '还没有可用的弹幕源，去 设置 › 弹幕源 里添加';
+      });
+      return;
+    }
+    if (service == null) {
+      setState(() {
+        _danmakuPickQuery = query;
+        _danmakuPickError = '弹幕服务没有初始化';
+      });
+      return;
+    }
+    setState(() {
+      _danmakuPickQuery = query;
+      _danmakuPickSearching = true;
+      _danmakuPickError = null;
+      _danmakuPickAnimes = const [];
+      _danmakuPickExpanded = null;
+    });
+    try {
+      final animes = await service.searchAnimes(source, query);
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickAnimes = animes;
+        _danmakuPickExpanded = animes.isEmpty ? null : animes.first.title;
+      });
+    } on DanmakuException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = e.message;
+      });
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = '「${source.name}」超时了';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _danmakuPickSearching = false;
+        _danmakuPickError = '「${source.name}」出错了：$e';
+      });
+    }
+  }
+
+  /// 手动选一集：直接取这一集的弹幕，并立刻显示（自动匹配关着也能用）。
+  Future<void> _pickDanmaku(DanmakuAnime anime, DanmakuMatch match) async {
+    final service = widget.danmakuService;
+    final askable = askableDanmakuSources(widget.danmakuSources);
+    if (service == null || askable.isEmpty) return;
+    final source = askable.first;
+    setState(() => _danmakuPickPickingId = match.episodeId);
+    final outcome = await service.loadSelected(source: source, match: match);
+    if (!mounted) return;
+    setState(() {
+      _danmakuPickPickingId = null;
+      if (outcome.hasContent) {
+        _danmaku = outcome.episode!.comments;
+        _danmakuMatch = match;
+        _danmakuSourceName = source.name;
+        _danmakuOn = true;
+        _danmakuAsked = true;
+        _danmakuNote = null;
+      } else {
+        _danmakuNote = outcome.message;
+      }
+    });
+    if (!outcome.hasContent) {
+      _showNotice(outcome.message);
+      return;
+    }
+    widget.onDanmakuChanged?.call(true);
+    final hit = outcome.episode!;
+    _showNotice('弹幕已选 · ${hit.count} 条（${hit.match.label}）');
   }
 
   void _toggleDanmakuPanel() => _togglePanel(_PlayerPanel.danmaku);
@@ -1158,6 +1541,10 @@ class _PlayerPageState extends State<PlayerPage> {
       _showNotice('弹幕已开 · ${_danmaku.length} 条');
       return;
     }
+    if (!widget.danmakuAutoMatch) {
+      _showNotice('自动匹配已关，点弹幕面板里的「选择弹幕」选一集');
+      return;
+    }
     // 上次没要到（没源 / 没匹配到）时，重新打开就再试一次，别把失败记一辈子。
     if (_danmakuAsked && _danmakuNote != null) _danmakuAsked = false;
     unawaited(_loadDanmaku());
@@ -1175,6 +1562,14 @@ class _PlayerPageState extends State<PlayerPage> {
       // initState could hand mpv a property write before its handle is ready.
       await _applyDecoder();
       await _applyMpvKernelSettings();
+      await _applySubtitleStyleToMpv();
+      // 上次存的画面调节 / Anime4K 也一起还原到画面上；图形后端启用不了
+      // Anime4K 时把开关退回关，不假装已经开上。
+      await _sendAdjustToMpv(_adjust);
+      if (_anime4k && !await _applyAnime4k()) {
+        if (mounted) setState(() => _anime4k = false);
+        widget.onAnime4kChanged?.call(false);
+      }
       await _player.setVolume(widget.initialVolume.toDouble());
       // 旧的连续滑块可能把 1.38x 写进默认倍速，开播时吸附到最近的固定档。
       await _player.setRate(snapPlaybackRate(widget.initialRate));
@@ -1442,56 +1837,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _showNotice(next ? 'AI 翻译已开' : 'AI 翻译已关');
   }
 
-  Future<void> _searchSubtitles() async {
-    final sites = [
-      for (final raw in StoreScope.of(context).settings.subtitleSites)
-        if ((raw['id'] as String?)?.isNotEmpty ?? false)
-          SubtitleSite.fromJson(raw),
-    ];
-    final picked = await showRemoteDialog<SubtitleFile>(
-      context: context,
-      builder: (_) => SubtitleSearchDialog(sites: sites),
-    );
-    if (picked == null || !mounted) return;
-    await _useSubtitleFile(picked);
-  }
-
-  Future<void> _pickSubtitleFile() async {
-    if (_pickingSubtitle) return;
-    _pickingSubtitle = true;
-    try {
-      final path = await chooseSubtitlePath();
-      if (path == null || !mounted) return;
-      final files = await openSubtitleFiles(path);
-      if (files.isEmpty || !mounted) return;
-      final picked = files.length == 1
-          ? files.first
-          : await _chooseFromArchive(files);
-      if (picked == null || !mounted) return;
-      await _useSubtitleFile(picked);
-    } on SubtitleFileException catch (e) {
-      _showNotice(e.message);
-    } catch (e) {
-      debugPrint('LcbPlayer: subtitle file failed: $e');
-      _showNotice('字幕文件读取失败');
-    } finally {
-      _pickingSubtitle = false;
-    }
-  }
-
-  /// 压缩包里有不止一条字幕时让用户挑；取消返回 null。
-  /// 走统一单选弹框（白卡，随主题），不再用深色写死的 AlertDialog。
-  Future<SubtitleFile?> _chooseFromArchive(List<SubtitleFile> files) {
-    return showLcbChoiceDialog<SubtitleFile>(
-      context: context,
-      title: '这个字幕包里有 ${files.length} 个字幕',
-      options: [
-        for (final f in files) (value: f, label: f.label, hint: null),
-      ],
-      isCurrent: (_) => false,
-    );
-  }
-
   Future<void> _useSubtitleFile(SubtitleFile file) async {
     setState(() => _panel = null);
     _externalPath = file.path;
@@ -1550,6 +1895,17 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _toggleSkipPanel() => _togglePanel(_PlayerPanel.skip);
 
+  /// 播放页内核面板：当前只有 MPV 接入，其余档位如实说明，不假装已切换。
+  void _pickKernel(String value) {
+    setState(() => _panel = null);
+    if (value == 'mpv') return;
+    final match = KernelPanel.options
+        .where((option) => option.value == value)
+        .toList();
+    final label = match.isNotEmpty ? match.first.label : value;
+    _showNotice('$label 内核尚未接入，当前仍用 MPV');
+  }
+
   Future<void> _toggleFullScreen() async {
     final next = !_fullScreen;
     await dispatchFullScreen(
@@ -1562,12 +1918,7 @@ class _PlayerPageState extends State<PlayerPage> {
         value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
       ),
     );
-    await applyPlayerOrientation(
-      desktop: playerDesktopWindowing(),
-      fullScreen: next,
-      restOrientations: _restOrientations(),
-      apply: SystemChrome.setPreferredOrientations,
-    );
+    await _applyOrientation(fullScreen: next);
     if (mounted) setState(() => _fullScreen = next);
   }
 
@@ -1658,6 +2009,17 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
+  /// 弹幕面板与选择弹幕抽屉是整块浮层：开着时把顶栏 + 底栏一起收起来，
+  /// 否则底栏会从抽屉/面板底下露出来叠在一起（抽屉是全高的，还会切到顶栏）。
+  /// 打开它们时已经把 `_controlsVisible` 置回 true，关掉后面板变回 null，
+  /// 控制条就会自动回来，和原版一致。
+  bool get _panelHidesChrome =>
+      _panel == _PlayerPanel.subtitle ||
+      _panel == _PlayerPanel.danmaku ||
+      _panel == _PlayerPanel.danmakuPick ||
+      _panel == _PlayerPanel.comments ||
+      _panel == _PlayerPanel.episodes;
+
   void _closePanels() {
     if (_panel == null) return;
     setState(() => _panel = null);
@@ -1707,34 +2069,88 @@ class _PlayerPageState extends State<PlayerPage> {
     unawaited(_player.setRate(restore));
   }
 
-  /// 换画面比例：立即改 `BoxFit`，并通知上层记住。
+  /// 换画面比例：立即改 `BoxFit` / 固定比例，并通知上层记住。
+  /// 面板不自动关，方便边看画面边换档；关闭走右上角圆钮或 Esc / 点外面。
   void _pickAspect(AspectMode mode) {
-    // 比例一改整块画面就变了，面板留着只会挡住它。
-    setState(() {
-      _aspectFit = mode.slug;
-      _panel = null;
-    });
+    setState(() => _aspectFit = mode.slug);
     widget.onAspectFit?.call(mode.slug);
   }
 
-  /// 画面调节变了：先下发 mpv 属性（亮度等），再通知上层持久化。
-  ///
-  /// 每个量都对应一个 mpv 属性（`brightness` / `contrast` / `saturation` /
-  /// `hue` / `gamma`），`no` 之外的数值直接 set。gamma 用 `gamma` 属性（mpv
-  /// 原生，0 为原始），不套 eq 滤镜字符串——这样恢复默认也简单。
-  void _applyAdjust(PictureAdjust next) {
-    setState(() => _adjust = next);
+  /// 换屏幕方向档位：立即切换/解锁，并通知上层记住。
+  void _pickOrientation(PlayerOrientationMode mode) {
+    setState(() => _orientation = mode);
+    widget.onPlayerOrientation?.call(mode.slug);
+    unawaited(_applyOrientation());
+  }
+
+  /// 把一组画面调节值写给 mpv（`brightness` / `contrast` / `saturation` /
+  /// `hue` / `gamma` 五个属性，-100..100，0 为原始）。gamma 用 `gamma` 属性
+  /// （mpv 原生，0 为原始），不套 eq 滤镜字符串——这样恢复默认也简单。
+  Future<void> _sendAdjustToMpv(PictureAdjust adjust) async {
     final platform = _player.platform;
-    if (platform is NativePlayer) {
-      for (final (prop, value) in next.mpvProperties) {
-        unawaited(
-          platform.command(['set', prop, '$value']).catchError((Object e) {
-            debugPrint('LcbPlayer: set $prop failed: $e');
-          }),
-        );
+    if (platform is! NativePlayer) return;
+    for (final (prop, value) in adjust.mpvProperties) {
+      try {
+        await platform.setProperty(prop, '$value');
+      } catch (e) {
+        debugPrint('LcbPlayer: set $prop failed: $e');
       }
     }
+  }
+
+  /// 画面调节变了：先下发 mpv 属性（亮度等），再通知上层持久化。
+  void _applyAdjust(PictureAdjust next) {
+    setState(() => _adjust = next);
+    unawaited(_sendAdjustToMpv(next));
     widget.onPictureAdjust?.call(next);
+  }
+
+  /// 预设列表变了（保存 / 长按删除）：刷新面板并通知上层持久化。
+  void _setPresets(List<PicturePreset> next) {
+    setState(() => _presets = next);
+    widget.onPicturePresetsChanged?.call(next);
+  }
+
+  /// 把当前 Anime4K 开关同步给 mpv：开着用 `glsl-shaders` 挂内置着色器，
+  /// 关着清空。返回是否真的生效；`mpv_set_property_string` 不回报错码，所以
+  /// 挂上后回读一次属性确认图形后端收下了，收不下由调用方提示并未启用。
+  Future<bool> _applyAnime4k() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return false;
+    if (!_anime4k) {
+      try {
+        await platform.setProperty('glsl-shaders', '');
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    final path = await Anime4kShaderStore.ensureFile();
+    if (path == null) return false;
+    try {
+      await platform.setProperty('glsl-shaders', path);
+      final applied = await platform.getProperty('glsl-shaders');
+      return applied.contains(Anime4kShaderStore.fileName);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 切「Anime4K 增强」：生效才把开关留在开上；启用不了就退回关并如实提示。
+  Future<void> _toggleAnime4k(bool next) async {
+    setState(() => _anime4k = next);
+    final ok = await _applyAnime4k();
+    if (!ok) {
+      if (mounted) setState(() => _anime4k = false);
+      _showNotice('当前 MPV 图形后端无法启用 Anime4K');
+    }
+    widget.onAnime4kChanged?.call(_anime4k);
+  }
+
+  /// 「黑边虚化」是纯 Flutter 合成层，开关只改本地状态并通知上层持久化。
+  void _setLetterboxBlur(bool next) {
+    setState(() => _letterboxBlur = next);
+    widget.onLetterboxBlurChanged?.call(next);
   }
 
   /// 读一次帧率 / 码率，喂给常驻信息浮层。
@@ -1766,13 +2182,18 @@ class _PlayerPageState extends State<PlayerPage> {
   /// A pick in the skip panel: hand it up to be stored, and adopt it here right
   /// away so a viewer who sets "90 秒" while sitting at 0:05 sees the jump now
   /// rather than at the next episode.
+  /// 步进／输入一次后立刻在当前这一集生效；面板保持打开，方便连续加减，
+    /// 关闭交给点外面、Esc 或再点顶栏的跳过按钮。
   void _pickSkip(SkipOverride next) {
-    final merged = widget.skipGlobal.mergeOverride(next);
-    _appliedSkip = merged;
-    _clock.updateSkip(merged);
-    setState(() => _panel = null);
-    widget.onSkip?.call(next);
-    _pumpClock();
+    final merged =
+        acceptSkipChange(widget.skipGlobal, next, _duration);
+    // 预设也可能对这部短片越界（3 分钟的剧设 180 秒）：拦下、把面板留在
+    // 原地，让用户换一个，而不是保存一个根本不会执行的秒数。
+    if (merged == null) {
+      _showNotice('未保存：片头/片尾不符合跳过规则（单项≤片长40%，合计≤50%）');
+      return;
+    }
+    _adoptSkip(next, merged);
     _showNotice(
       next.isEmpty
           ? '已恢复跟随全局设置'
@@ -2110,6 +2531,10 @@ class _PlayerPageState extends State<PlayerPage> {
       _appliedSkip = next;
       _clock.updateSkip(next);
     }
+    if (oldWidget.subtitleStyle.overrideAssStyle !=
+        widget.subtitleStyle.overrideAssStyle) {
+      unawaited(_applySubtitleStyleToMpv());
+    }
     if (oldWidget.url != widget.url) {
       // Same state object, new stream: nothing about the old timeline carries
       // over, so drop the panels rather than leaving stale choices on screen.
@@ -2118,7 +2543,13 @@ class _PlayerPageState extends State<PlayerPage> {
       _danmaku = const [];
       _danmakuAsked = false;
       _danmakuNote = null;
-      if (_danmakuOn) unawaited(_loadDanmaku());
+      _danmakuMatch = null;
+      _danmakuSourceName = null;
+      _danmakuPickAnimes = const [];
+      _danmakuPickExpanded = null;
+      _danmakuPickError = null;
+      _danmakuPickQuery = widget.title;
+      if (_danmakuOn && widget.danmakuAutoMatch) unawaited(_loadDanmaku());
       // 换集就是换一集的外挂字幕与次字幕：上一集的轨号在这条流里没有意义。
       _externalPath = widget.initialSubtitleFile;
       _externalLabel = null;
@@ -2196,7 +2627,13 @@ class _PlayerPageState extends State<PlayerPage> {
     // 打不开的时候控制条如果正好自动隐藏了，错误浮层又盖住了整块画面，
     // 用户就只剩下「重试 / 下一集」，连返回都摸不到。失败时把常驻控件
     // 钉回来，等下一集真正开了（duration 到了会清掉 _openError）再恢复自动隐藏。
-    final chromeVisible = _controlsVisible || _openError != null;
+    // 弹幕面板 / 选择弹幕抽屉打开时整条控制栏让位，关闭后再出现。
+    final chromeVisible = playerChromeVisible(
+      controlsVisible: _controlsVisible,
+      hasOpenError: _openError != null,
+      panelHidesChrome: _panelHidesChrome,
+    );
+    final aspect = AspectMode.parse(_aspectFit);
     // 平台能力快照：一次判定，全 build 复用。取代散落的 !Platform.isAndroid
     // 排除式判断，iOS/Web 不再被误当成有 window_manager 的桌面端。
     final platform = detectLcbPlatform();
@@ -2205,6 +2642,8 @@ class _PlayerPageState extends State<PlayerPage> {
     // 没有 SafeArea 的全屏路由），底栏与贴底浮层必须自己让开，否则进度条和
     // 按钮行正好缩进导航栏底下。沉浸全屏时该值为 0，横屏不会多出空白。
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final screenSize = MediaQuery.sizeOf(context);
+    final videoFrame = playerVideoFrame(aspect, screenSize);
     // 播放页盖在 shell 之上，焦点必须落在这里，方向键才不会被 shell 的
     // Ctrl+K / Esc 绑定吃掉。这里用显式 requestFocus（initState 里）而不是
     // autofocus：shell 与 player 同属一个 FocusScope，而 autofocus 每个 Scope
@@ -2219,13 +2658,26 @@ class _PlayerPageState extends State<PlayerPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
+          // 黑边虚化：主画面下面垫一层同一路视频，放大铺满整屏并模糊；比例
+          // 对不上留下来的黑边（含固定比例画框外的区域）就被虚化画面填上。
+          if (_letterboxBlur)
+            Positioned.fill(
+              child: _LetterboxBlurBackdrop(controller: _controller),
+            ),
           Center(
-            child: Video(
-              controller: _controller,
-              controls: NoVideoControls,
-              fit: AspectMode.parse(_aspectFit).boxFit,
-              subtitleViewConfiguration: LcbSubtitleStyle.of(
-                widget.subtitleSize,
+            child: SizedBox(
+              width: videoFrame.width,
+              height: videoFrame.height,
+              child: Video(
+                controller: _controller,
+                controls: NoVideoControls,
+                fit: playerVideoBoxFit(aspect),
+                // 虚化开着时把 Video 自己的黑底让出来，黑边才能透出后面那层。
+                fill: _letterboxBlur ? Colors.transparent : Colors.black,
+                subtitleViewConfiguration: LcbSubtitleStyle.ofStyle(
+                  widget.subtitleSize,
+                  widget.subtitleStyle,
+                ),
               ),
             ),
           ),
@@ -2251,14 +2703,25 @@ class _PlayerPageState extends State<PlayerPage> {
           // 弹幕压在画面上、控制条之下：开关关掉或者没要到时这一层根本不存在，
           // 不留一个透明的空壳在上面对着手势层捣乱。
           if (_danmakuOn && _danmaku.isNotEmpty)
-            DanmakuLayer(
-              comments: _danmaku,
-              position: _position,
-              playing: _playing,
-              blockTop: widget.danmakuBlockTop,
-              blockBottom: widget.danmakuBlockBottom,
-              fontSize: _danmakuFontSize,
-              opacity: _danmakuOpacity,
+            Positioned.fromRect(
+              rect: _danmakuStageRect(context),
+              child: DanmakuLayer(
+                comments: _danmaku,
+                position: _position,
+                playing: _playing,
+                blockTop: widget.danmakuBlockTop,
+                blockBottom: widget.danmakuBlockBottom,
+                fontSize: _danmakuStyle.fontSize,
+                opacity: _danmakuStyle.opacity,
+                fontWeight: danmakuFontWeightFor(_danmakuStyle.fontWeight),
+                strokeWidth: _danmakuStyle.strokeWidth * 2,
+                displayArea: _danmakuStyle.displayArea,
+                scrollDurationMs: (_danmakuStyle.scrollSeconds * 1000).round(),
+                // 让开顶部状态栏与顶栏（返回键、标题拖动区约 49 高），
+                // 否则弹幕会顶到画面上沿压住这些控件。
+                topInset: MediaQuery.paddingOf(context).top + 64,
+                colorful: _danmakuStyle.colorful,
+              ),
             ),
           // 次字幕：mpv 把它当成第二条轨，文字从 `secondary-sub-text` 报过来，
           // 这里照主字幕的字号画在画面上方，和主字幕组成双语对照。
@@ -2277,7 +2740,10 @@ class _PlayerPageState extends State<PlayerPage> {
                       textAlign: TextAlign.center,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: LcbSubtitleStyle.secondaryOf(widget.subtitleSize),
+                      style: LcbSubtitleStyle.secondaryOfStyle(
+                        widget.subtitleSize,
+                        widget.subtitleStyle,
+                      ),
                     ),
                   ),
                 ),
@@ -2386,7 +2852,7 @@ class _PlayerPageState extends State<PlayerPage> {
               visible: chromeVisible,
               iconMode: widget.buttonsIcon,
               layout: widget.buttonLayout,
-              onKernel: () => showKernelDialog(context),
+              onKernel: () => _togglePanel(_PlayerPanel.kernel),
               hardware: _decoderMode != 'software',
               onToggleHardware: _toggleDecoder,
               onIntro: _setIntroEnd,
@@ -2446,25 +2912,93 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           if (_panel == _PlayerPanel.subtitle)
             Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
-              child: SubtitlePanel(
-                choices: _choices,
-                onSubtitle: (t) => _setSubtitle(t.id),
-                externalSubtitleLabel: _externalLabel,
-                onPickSubtitleFile: _pickSubtitleFile,
-                onSearchSubtitles: _searchSubtitles,
-                aiOn: _aiOn,
-                onToggleAi: _toggleAiTranslation,
-                onClearSubtitleFile: _externalLabel == null
-                    ? null
-                    : _clearSubtitleFile,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: Builder(
+                builder: (context) {
+                  final settings = StoreScope.of(context).settings;
+                  // 内置字幕站的凭据存在账号管理的 subtitleAccounts 里：射手网
+                  // Token、OpenSubtitles Api-Key 填了就能在播放页直接搜；
+                  // SubHD 只要开关没关就参与（开关缺省视为开）。
+                  final accounts = settings.extra['subtitleAccounts'] is Map
+                      ? settings.extra['subtitleAccounts'] as Map
+                      : null;
+                  String accountField(String service, String field) {
+                    final raw = accounts?[service];
+                    if (raw is! Map) return '';
+                    final value = raw[field];
+                    return value is String ? value : '';
+                  }
+
+                  bool accountEnabled(String service) {
+                    final raw = accounts?[service];
+                    if (raw is! Map) return true;
+                    final value = raw['enabled'];
+                    return value is! bool || value;
+                  }
+
+                  final subhdEnabled = accountEnabled('subhd');
+                  final opensubApiKey = accountEnabled('opensubtitles')
+                      ? accountField('opensubtitles', 'apiKey')
+                      : '';
+                  // 射手网（ASSRT）Token 存在账号管理的 subtitleAccounts 里；
+                  // 填了就能在播放页直接搜，不再依赖配置自建搜索地址。
+                  final assrtToken = accountField('assrt', 'token');
+                  return SubtitlePanel(
+                    choices: _choices,
+                    onSubtitle: (t) => _setSubtitle(t.id),
+                    externalSubtitleLabel: _externalLabel,
+                    onSubtitleFilePicked: _useSubtitleFile,
+                    onClearSubtitleFile: _externalLabel == null
+                        ? null
+                        : _clearSubtitleFile,
+                    sites: [
+                      for (final raw in settings.subtitleSites)
+                        if ((raw['id'] as String?)?.isNotEmpty ?? false)
+                          SubtitleSite.fromJson(raw),
+                    ],
+                    assrtToken: assrtToken,
+                    subhdEnabled: subhdEnabled,
+                    opensubApiKey: opensubApiKey,
+                    title: widget.title,
+                    // 标题里写明季的（第N季 / Season N / S01）自动带上，
+                    // 猜不出按 1；面板里的季步进仍可手动改。
+                    season: guessSeason(widget.title),
+                    episode: (widget.episodeIndex ?? 0) + 1,
+                    aiOn: _aiOn,
+                    aiReady: widget.aiConfig?.ready ?? false,
+                    onToggleAi: _toggleAiTranslation,
+                    secondarySubtitle: settings.secondarySubtitle,
+                    onSecondarySubtitle: (slug) => unawaited(
+                      StoreScope.of(context)
+                          .updateSettings(
+                            settings.copyWith(secondarySubtitle: slug),
+                          ),
+                    ),
+                    subtitleSize: settings.subtitleSize,
+                    subtitleStyle: settings.subtitleStyle,
+                    onSubtitleSizeChanged: (size) => unawaited(
+                      StoreScope.of(context).updateSettings(
+                        settings.copyWith(subtitleSize: size),
+                      ),
+                    ),
+                    onSubtitleStyleChanged: (style) => unawaited(
+                      StoreScope.of(context).updateSettings(
+                        settings.copyWith(subtitleStyle: style),
+                      ),
+                    ),
+                    onOpenSubtitleSites: widget.onOpenSubtitleSites ??
+                        () => _showNotice(
+                          '到 设置 > 账号管理 > 字幕网站 配置搜索地址',
+                        ),
+                    onClose: () => setState(() => _panel = null),
+                  );
+                },
               ),
             ),
           if (_panel == _PlayerPanel.info)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: InfoPanel(
                 positions: widget.infoPositions,
                 onChanged: (value) =>
@@ -2472,12 +3006,11 @@ class _PlayerPageState extends State<PlayerPage> {
                 miniProgress: widget.miniProgress,
                 onMiniProgress: (value) =>
                     widget.onMiniProgressChanged?.call(value),
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.danmaku)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: DanmakuPanel(
                 on: _danmakuOn,
                 onToggle: _toggleDanmaku,
@@ -2486,55 +3019,116 @@ class _PlayerPageState extends State<PlayerPage> {
                 blockBottom: widget.danmakuBlockBottom,
                 onBlockBottom: (value) =>
                     widget.onDanmakuBlockBottom?.call(value),
-                opacity: _danmakuOpacity,
-                onOpacity: (value) =>
-                    setState(() => _danmakuOpacity = value),
-                fontSize: _danmakuFontSize,
-                onFontSize: (value) =>
-                    setState(() => _danmakuFontSize = value),
-                hasSource: widget.danmakuSources.isNotEmpty,
+                style: _danmakuStyle,
+                onStyle: _updateDanmakuStyle,
+                autoMatch: widget.danmakuAutoMatch,
+                onAutoMatch: (value) =>
+                    widget.onDanmakuAutoMatchChanged?.call(value),
+                preferBuiltin: widget.danmakuPreferBuiltin,
+                onPreferBuiltin: (value) =>
+                    widget.onDanmakuPreferBuiltinChanged?.call(value),
+                pickSubtitle: _danmakuPickSubtitle,
+                pickBusy: _danmakuLoading,
+                onPick: _openDanmakuPick,
+                onClose: () => setState(() => _panel = null),
+              ),
+            ),
+          if (_panel == _PlayerPanel.danmakuPick)
+            Positioned(
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: DanmakuPickPanel(
+                initialQuery: _danmakuPickQuery,
+                onSearch: (value) => unawaited(_searchDanmakuPick(value)),
+                searching: _danmakuPickSearching,
+                error: _danmakuPickError,
+                animes: _danmakuPickAnimes,
+                expandedTitle: _danmakuPickExpanded,
+                onToggleAnime: (title) => setState(
+                  () => _danmakuPickExpanded =
+                      _danmakuPickExpanded == title ? null : title,
+                ),
+                pickingId: _danmakuPickPickingId,
+                currentEpisodeId: _danmakuMatch?.episodeId,
+                onPickEpisode: (anime, match) =>
+                    unawaited(_pickDanmaku(anime, match)),
+                hasSource: askableDanmakuSources(widget.danmakuSources).isNotEmpty,
+                currentLabel: _danmakuMatch == null
+                    ? null
+                    : '${_danmakuMatch!.episodeTitle.isNotEmpty ? _danmakuMatch!.episodeTitle : _danmakuMatch!.label}'
+                        ' · ${_danmaku.length} 条',
+                onClose: () => setState(() => _panel = _PlayerPanel.danmaku),
+              ),
+            ),
+          if (_panel == _PlayerPanel.comments)
+            Positioned(
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: CommentsDrawer(
+                title: widget.title,
+                year: widget.badgeItem?.year,
+                posterUrl: widget.badgeItem?.image,
+                onClose: () => setState(() => _panel = null),
+              ),
+            ),
+          if (_panel == _PlayerPanel.kernel)
+            Center(
+              child: KernelPanel(
+                onPick: _pickKernel,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.skip)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: SkipPanel(
                 global: widget.skipGlobal,
                 own: widget.skipOverride,
                 effective: _clock.skip,
-                enabled: widget.skipEnabled,
+                live: widget.isLive,
                 onPicked: _pickSkip,
+                onClose: () => setState(() => _panel = null),
               ),
             ),
           if (_panel == _PlayerPanel.aspect)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: AspectPanel(
-                mode: AspectMode.parse(_aspectFit),
+                mode: aspect,
                 onMode: _pickAspect,
+                orientation: _orientation,
+                onOrientation: _pickOrientation,
+                onClose: () => setState(() => _panel = null),
+                videoWidth: _dw,
+                videoHeight: _dh,
               ),
             ),
           if (_panel == _PlayerPanel.picture)
-            Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+            Center(
               child: PicturePanel(
                 adjust: _adjust,
                 onAdjust: _applyAdjust,
+                onClose: () => setState(() => _panel = null),
+                presets: _presets,
+                onPresetsChanged: _setPresets,
+                anime4k: _anime4k,
+                onAnime4k: _toggleAnime4k,
+                letterboxBlur: _letterboxBlur,
+                onLetterboxBlur: _setLetterboxBlur,
               ),
             ),
           if (_panel == _PlayerPanel.episodes)
             Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+              top: 0,
+              right: 0,
+              bottom: 0,
               child: EpisodePanel(
                 episodes: widget.episodes,
                 currentIndex: widget.episodeIndex ?? -1,
                 onPick: _pickEpisode,
                 settings: StoreScope.of(context).settings,
                 initialTracksExpanded: _expandTracksOnOpen,
+                onClose: () => setState(() => _panel = null),
                 // 线路 / 画质 / 声音和剧集放在同一个抽屉里：它们都属于
                 // 「这一集从哪儿播」。没有可切的内容时不摆这一块。
                 tracks: _tracksAvailable
@@ -2689,19 +3283,22 @@ class PlayerTopBar extends StatelessWidget {
       Widget? button;
       switch (id) {
         case 'kernel':
-          button = ClickGestureDetector(
-            key: const ValueKey('player-kernel'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onKernel,
-            child: const Text(
-              'MPV',
-              style: TextStyle(
-                fontSize: LcbType.caption,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-                shadows: [
-                  Shadow(color: Color(0x99000000), blurRadius: 4),
-                ],
+          button = Tooltip(
+            message: '播放内核：点击切换',
+            child: ClickGestureDetector(
+              key: const ValueKey('player-kernel'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onKernel,
+              child: const Text(
+                'MPV',
+                style: TextStyle(
+                  fontSize: LcbType.caption,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  shadows: [
+                    Shadow(color: Color(0x99000000), blurRadius: 4),
+                  ],
+                ),
               ),
             ),
           );
@@ -2717,9 +3314,9 @@ class PlayerTopBar extends StatelessWidget {
         case 'intro':
           button = _TopIcon(
             key: const ValueKey('player-intro'),
-            icon: Icons.skip_previous,
+            icon: Icons.first_page,
             label: '片头',
-            tooltip: '片头：把当前点设为片头结束',
+            tooltip: '本剧片头：把当前点设为本剧片头',
             iconMode: iconMode,
             onTap: onIntro,
           );
@@ -2736,9 +3333,9 @@ class PlayerTopBar extends StatelessWidget {
         case 'outro':
           button = _TopIcon(
             key: const ValueKey('player-outro'),
-            icon: Icons.skip_next,
+            icon: Icons.last_page,
             label: '片尾',
-            tooltip: '片尾：把当前剩余设为片尾长度',
+            tooltip: '本剧片尾：把当前剩余设为本剧片尾',
             iconMode: iconMode,
             onTap: onOutro,
           );
@@ -2754,7 +3351,7 @@ class PlayerTopBar extends StatelessWidget {
         case 'diagnose':
           button = _TopIcon(
             key: const ValueKey('player-diagnose'),
-            icon: Icons.medical_information,
+            icon: Icons.smart_toy,
             label: 'AI 诊断',
             tooltip: 'AI 播放诊断',
             iconMode: iconMode,
@@ -3023,16 +3620,19 @@ class _BackArrowState extends State<_BackArrow> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: ClickGestureDetector(
-        onTap: widget.onTap,
-        child: Icon(
-          Icons.arrow_back,
-          size: 24,
-          color: _hover ? Colors.white : const Color(0xFFE8E8EC),
+    return Tooltip(
+      message: '返回',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: ClickGestureDetector(
+          onTap: widget.onTap,
+          child: Icon(
+            Icons.arrow_back,
+            size: 24,
+            color: _hover ? Colors.white : const Color(0xFFE8E8EC),
+          ),
         ),
       ),
     );

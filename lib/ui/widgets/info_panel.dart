@@ -4,8 +4,9 @@ import '../../core/theme.dart';
 import 'player_panel_chrome.dart';
 import 'remote_focusable.dart';
 
-/// 原版「信息显示」面板：七行，每行可选 关 / 左上 / 右上 / 左下 / 右下。
-/// 迷你进度条只有 关 / 开。
+/// 原版「信息显示」面板：居中弹框，标题「信息显示」+ 圆形关闭钮；
+/// 六行每项可选 关 / 左上 / 右上 / 左下 / 右下，迷你进度条只有 关 / 开。
+/// 选完即时生效、面板不自动关，关闭走右上角圆钮或点面板外。
 class InfoPanel extends StatelessWidget {
   const InfoPanel({
     super.key,
@@ -13,6 +14,7 @@ class InfoPanel extends StatelessWidget {
     required this.onChanged,
     required this.miniProgress,
     required this.onMiniProgress,
+    required this.onClose,
   });
 
   static const rows = [
@@ -31,26 +33,104 @@ class InfoPanel extends StatelessWidget {
     ('bottomRight', '右下'),
   ];
 
+  static const _hintStyle = TextStyle(
+    fontSize: 11.5,
+    height: 1.4,
+    color: Color(0xA6FFFFFF),
+  );
+
   final Map<String, String> positions;
   final ValueChanged<Map<String, String>> onChanged;
   final bool miniProgress;
   final ValueChanged<bool> onMiniProgress;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) => PlayerPanelShell(
     width: 400,
+    padding: EdgeInsets.zero,
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PanelGroupHeader('信息显示'),
-        for (final (key, label) in rows)
-          _Row(
-            label: label,
-            value: positions[key] ?? 'off',
-            onChanged: (value) => onChanged({...positions, key: value}),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 10, 2),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '信息显示',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              InkWell(
+                key: const Key('info-panel-close'),
+                onTap: onClose,
+                overlayColor: playerPanelInkOverlay,
+                customBorder: const CircleBorder(),
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: LcbColors.primaryDim.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: const Icon(Icons.close, size: 14, color: Colors.white),
+                ),
+              ),
+            ],
           ),
-        _MiniRow(on: miniProgress, onChanged: onMiniProgress),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 12, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (key, label) in rows)
+                _Row(
+                  label: label,
+                  children: [
+                    for (final (slug, text) in spots)
+                      _Chip(
+                        label: text,
+                        selected: (positions[key] ?? 'off') == slug,
+                        onTap: () => onChanged({...positions, key: slug}),
+                      ),
+                  ],
+                ),
+              _Row(
+                label: '迷你进度条',
+                alignRight: true,
+                children: [
+                  _Chip(
+                    label: '关',
+                    selected: !miniProgress,
+                    onTap: () => onMiniProgress(false),
+                  ),
+                  _Chip(
+                    label: '开',
+                    selected: miniProgress,
+                    onTap: () => onMiniProgress(true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '选中的信息常驻在画面角落，不随操作菜单隐藏。帧率需要 MPV 或 MDK 内核，'
+                'ExoPlayer 下显示 --。迷你进度条是画面最底下一条线：蓝色已播放、浅蓝已缓冲，'
+                '详情页小窗、全屏和系统悬浮小窗都会显示。',
+                style: _hintStyle,
+              ),
+            ],
+          ),
+        ),
       ],
     ),
   );
@@ -59,71 +139,42 @@ class InfoPanel extends StatelessWidget {
 class _Row extends StatelessWidget {
   const _Row({
     required this.label,
-    required this.value,
-    required this.onChanged,
+    required this.children,
+    this.alignRight = false,
   });
 
   final String label;
-  final String value;
-  final ValueChanged<String> onChanged;
+  final List<Widget> children;
+  final bool alignRight;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 3, 10, 3),
+  Widget build(BuildContext context) => SizedBox(
+    height: 34,
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        SizedBox(
-          width: 78,
+        Expanded(
           child: Text(
             label,
-            style: const TextStyle(fontSize: LcbType.body, color: Colors.white),
+            style: const TextStyle(fontSize: 12.5, color: Colors.white),
           ),
         ),
-        Expanded(
-          child: Wrap(
-            spacing: 4,
-            children: [
-              for (final (slug, text) in InfoPanel.spots)
-                _Chip(
-                  label: text,
-                  selected: value == slug,
-                  onTap: () => onChanged(slug),
-                ),
-            ],
+        const SizedBox(width: 6),
+        if (alignRight)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 5,
+              children: children,
+            ),
+          )
+        else
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 5,
+            children: children,
           ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _MiniRow extends StatelessWidget {
-  const _MiniRow({required this.on, required this.onChanged});
-
-  final bool on;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 3, 10, 3),
-    child: Row(
-      children: [
-        const SizedBox(
-          width: 78,
-          child: Text(
-            '迷你进度条',
-            style: TextStyle(fontSize: LcbType.body, color: Colors.white),
-          ),
-        ),
-        Expanded(
-          child: Wrap(
-            spacing: 4,
-            children: [
-              _Chip(label: '关', selected: !on, onTap: () => onChanged(false)),
-              _Chip(label: '开', selected: on, onTap: () => onChanged(true)),
-            ],
-          ),
-        ),
       ],
     ),
   );
@@ -141,19 +192,27 @@ class _Chip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => ClickGestureDetector(
-    onTap: onTap,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: selected ? Colors.white : const Color(0x22FFFFFF),
-        borderRadius: BorderRadius.circular(LcbRadius.chip),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: LcbType.labelSmall,
-          color: selected ? Colors.black : LcbColors.textSecondary,
+  Widget build(BuildContext context) => MouseRegion(
+    cursor: SystemMouseCursors.click,
+    child: ClickGestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: label.length > 1 ? 38 : 26,
+        height: 24,
+        decoration: BoxDecoration(
+          color: selected ? Colors.white : const Color(0xFF2B2B2D),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? Colors.black : const Color(0xFFB8B8BE),
+            ),
+          ),
         ),
       ),
     ),

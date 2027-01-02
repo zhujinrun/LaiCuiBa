@@ -7,6 +7,8 @@ import 'package:lai_cui_ba/core/theme.dart';
 import 'package:lai_cui_ba/services/cast/dlna.dart';
 import 'package:lai_cui_ba/services/system_cast.dart';
 import 'package:lai_cui_ba/ui/widgets/cast_sheet.dart';
+import 'package:lai_cui_ba/ui/widgets/lcb_dialog_shell.dart';
+import 'package:lai_cui_ba/ui/widgets/player_panel_chrome.dart';
 
 void main() {
   Future<void> openCastSheet(
@@ -54,10 +56,7 @@ void main() {
     expect(find.text('投屏'), findsOneWidget);
     expect(find.text('DLNA 设备'), findsOneWidget);
     expect(find.text('重新搜索'), findsOneWidget);
-    expect(
-      find.text('手机没有连接 Wi-Fi，找不到同一局域网里的电视'),
-      findsOneWidget,
-    );
+    expect(find.text('手机没有连接 Wi-Fi，找不到同一局域网里的电视'), findsOneWidget);
     expect(calls, 1);
 
     await tester.tap(find.text('重新搜索'));
@@ -87,9 +86,7 @@ void main() {
     );
 
     expect(
-      find.text(
-        '没有找到设备。请确认电视/盒子和手机连着同一个 Wi-Fi，并已打开 DLNA（多屏互动、无线投屏）功能。',
-      ),
+      find.text('没有找到设备。请确认电视/盒子和手机连着同一个 Wi-Fi，并已打开 DLNA（多屏互动、无线投屏）功能。'),
       findsOneWidget,
     );
 
@@ -102,9 +99,7 @@ void main() {
     expect(await selected, device);
   });
 
-  testWidgets('搜索中显示正在搜索与电视直连说明，安卓端可打开系统投屏', (
-    tester,
-  ) async {
+  testWidgets('搜索中显示正在搜索与电视直连说明，安卓端可打开系统投屏', (tester) async {
     addTearDown(() => SystemCast.openerOverride = null);
     final pending = Completer<List<DlnaDevice>>();
     var opened = false;
@@ -127,10 +122,7 @@ void main() {
     );
 
     expect(find.text('正在搜索...'), findsOneWidget);
-    expect(
-      find.text('电视直接播放视频地址，手机可以锁屏或去做别的事。'),
-      findsOneWidget,
-    );
+    expect(find.text('电视直接播放视频地址，手机可以锁屏或去做别的事。'), findsOneWidget);
     expect(find.text('系统投屏（屏幕镜像）'), findsOneWidget);
     expect(
       find.text('把整个手机屏幕镜像到支持 Miracast / 小米投屏的电视上，画面和声音跟手机同步。'),
@@ -141,10 +133,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(opened, true);
-    expect(
-      find.text('没有找到系统投屏入口，请在手机控制中心里打开“投屏”'),
-      findsOneWidget,
-    );
+    expect(find.text('没有找到系统投屏入口，请在手机控制中心里打开“投屏”'), findsOneWidget);
 
     SystemCast.openerOverride = () async => true;
     await tester.tap(find.text('系统投屏（屏幕镜像）'));
@@ -154,5 +143,43 @@ void main() {
 
     if (!pending.isCompleted) pending.complete(const []);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('投屏面板改用播放页居中暗色外壳与圆形关闭钮', (tester) async {
+    late Future<DlnaDevice?> selected;
+    await openCastSheet(
+      tester,
+      (context) => selected = showCastSheet(
+        context,
+        discovery: ({Duration timeout = const Duration(seconds: 3)}) async =>
+            const [],
+        hasLan: () async => true,
+      ),
+    );
+
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(PlayerPanelShell), findsOneWidget);
+    expect(find.byType(LcbDialogShell), findsNothing);
+    final shell = tester.widget<PlayerPanelShell>(
+      find.byType(PlayerPanelShell),
+    );
+    expect(shell.width, 400);
+    // 漏掉 Dialog 居中约束时，PlayerPanelShell 会被 DialogRoute 拉满全屏。
+    final rect = tester.getRect(find.byType(PlayerPanelShell));
+    expect(rect.width, 400);
+    expect(rect.height, lessThan(600));
+    expect(find.byKey(const Key('cast_panel_close')), findsOneWidget);
+    final darkRows = tester
+        .widgetList<Container>(find.byType(Container))
+        .where(
+          (c) =>
+              c.decoration is BoxDecoration &&
+              (c.decoration! as BoxDecoration).color == const Color(0xFF26262A),
+        );
+    expect(darkRows, isNotEmpty, reason: '投屏行应沿用播放页暗色卡片底色');
+
+    await tester.tap(find.byKey(const Key('cast_panel_close')));
+    await tester.pumpAndSettle();
+    expect(await selected, isNull);
   });
 }

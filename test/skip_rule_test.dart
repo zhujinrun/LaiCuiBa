@@ -58,6 +58,49 @@ void main() {
       expect(rule.outroStartFor(episode), isNull);
     });
 
+    test('acceptSkipChange：越界返回 null，合法返回合并后的规则', () {
+      const global = SkipRule(intro: Duration(seconds: 60));
+      // 合法：45 分钟一集，本剧片头改 90 秒。
+      final ok = acceptSkipChange(
+        global,
+        const SkipOverride(introMs: 90000),
+        episode,
+      );
+      expect(ok?.intro, const Duration(seconds: 90));
+      expect(ok?.outro, Duration.zero);
+
+      // 越界：3 分钟的短片设 180 秒片头（等于片长）不保存。
+      expect(
+        acceptSkipChange(
+          SkipRule.none,
+          const SkipOverride(introMs: 180000),
+          const Duration(minutes: 3),
+        ),
+        isNull,
+      );
+
+      // 全局默认关闭（空）时，本剧覆盖照常被接受。
+      expect(
+        acceptSkipChange(
+          SkipRule.none,
+          const SkipOverride(introMs: 30000),
+          episode,
+        )?.intro,
+        const Duration(seconds: 30),
+      );
+      // 清空本剧覆盖永远接受。
+      expect(acceptSkipChange(global, SkipOverride.none, episode), global);
+      // 时长未知时不拦，等拿到时长后再按护栏判。
+      expect(
+        acceptSkipChange(
+          SkipRule.none,
+          const SkipOverride(introMs: 180000),
+          Duration.zero,
+        )?.intro,
+        const Duration(seconds: 180),
+      );
+    });
+
     test('短剧套长片头会被拦下', () {
       // 3 分钟的短剧 + 90 秒片头 = 一半，正是要拦的情形。
       const rule = SkipRule(intro: Duration(seconds: 90));

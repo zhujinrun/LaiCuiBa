@@ -124,7 +124,7 @@ class _PlaybackDiagnoseSheetState extends State<_PlaybackDiagnoseSheet> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.medical_information, size: 20),
+                  const Icon(Icons.smart_toy, size: 20),
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(

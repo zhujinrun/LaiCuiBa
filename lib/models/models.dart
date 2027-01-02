@@ -1386,6 +1386,230 @@ class FavoriteFolder {
   );
 }
 
+/// 播放页弹幕的样式参数（弹幕面板里能调的那几项，改完持久化到设置）。
+///
+/// 默认值对齐原版面板：不透明度 80%、字号 16、粗细中等、描边 1.2、
+/// 显示区域 50%、滚动时长 10 秒。
+class DanmakuStyle {
+  const DanmakuStyle({
+    this.opacity = 0.8,
+    this.fontSize = 16,
+    this.fontWeight = 1,
+    this.strokeWidth = 1.2,
+    this.displayArea = 0.5,
+    this.scrollSeconds = 10,
+    this.colorful = false,
+    this.coverFullScreen = false,
+  });
+
+  /// 0.2..1.0，画弹幕时乘上的不透明度。
+  final double opacity;
+
+  /// 12..36。
+  final double fontSize;
+
+  /// 粗细档位：0 细 / 1 中等 / 2 粗。
+  final int fontWeight;
+
+  /// 描边宽度（面板上的 1.2；绘制层按 2 倍像素用，和原版一样）。
+  final double strokeWidth;
+
+  /// 弹幕纵向占用画面的比例（0.25..1.0），原版「显示区域 50%」。
+  final double displayArea;
+
+  /// 一条滚动弹幕从进画到完全出画的秒数（5..30），原版「滚动时长 10秒」。
+  final double scrollSeconds;
+
+  /// 炫彩弹幕：把一部分白色弹幕换成彩色和渐变描边，原版面板里的开关。
+  final bool colorful;
+
+  /// 覆盖整个屏幕（含黑边）：关着时弹幕只画在视频画面内，开着铺满整屏。
+  final bool coverFullScreen;
+
+  DanmakuStyle copyWith({
+    double? opacity,
+    double? fontSize,
+    int? fontWeight,
+    double? strokeWidth,
+    double? displayArea,
+    double? scrollSeconds,
+    bool? colorful,
+    bool? coverFullScreen,
+  }) =>
+      DanmakuStyle(
+        opacity: opacity ?? this.opacity,
+        fontSize: fontSize ?? this.fontSize,
+        fontWeight: fontWeight ?? this.fontWeight,
+        strokeWidth: strokeWidth ?? this.strokeWidth,
+        displayArea: displayArea ?? this.displayArea,
+        scrollSeconds: scrollSeconds ?? this.scrollSeconds,
+        colorful: colorful ?? this.colorful,
+        coverFullScreen: coverFullScreen ?? this.coverFullScreen,
+      );
+
+  Map<String, Object?> toJson() => {
+        'opacity': opacity,
+        'fontSize': fontSize,
+        'fontWeight': fontWeight,
+        'strokeWidth': strokeWidth,
+        'displayArea': displayArea,
+        'scrollSeconds': scrollSeconds,
+        'colorful': colorful,
+        'coverFullScreen': coverFullScreen,
+      };
+
+  /// 坏值回落到默认值并夹到合法区间，别让一条手改的配置把画面画没。
+  static DanmakuStyle fromJson(Object? raw) {
+    if (raw is! Map) return const DanmakuStyle();
+    double numOr(Object? value, double fallback) {
+      if (value is num) return value.toDouble();
+      return double.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    int intOr(Object? value, int fallback) {
+      if (value is num) return value.toInt();
+      return int.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    return DanmakuStyle(
+      opacity: numOr(raw['opacity'], 0.8).clamp(0.2, 1.0).toDouble(),
+      fontSize: numOr(raw['fontSize'], 16).clamp(12, 36).toDouble(),
+      fontWeight: intOr(raw['fontWeight'], 1).clamp(0, 2),
+      strokeWidth: numOr(raw['strokeWidth'], 1.2).clamp(0.0, 3.0).toDouble(),
+      displayArea: numOr(raw['displayArea'], 0.5).clamp(0.25, 1.0).toDouble(),
+      scrollSeconds: numOr(raw['scrollSeconds'], 10).clamp(5, 30).toDouble(),
+      colorful: raw['colorful'] == true,
+      coverFullScreen: raw['coverFullScreen'] == true,
+    );
+  }
+}
+
+/// 播放页「字幕 → 样式」的持久化偏好，与原版那张面板逐项对应。
+///
+/// 字号仍复用 [AppSettings.subtitleSize]，这样设置页旧入口与抽屉里的「大小」
+/// 滑块始终指向同一份数据；其余参数放这里，坏值读回时回落默认值并夹到区间。
+class SubtitleStylePref {
+  const SubtitleStylePref({
+    this.position = 0,
+    this.stroke = 1.0,
+    this.textColor = 0xFFFFFFFF,
+    this.outlineColor = 0xFF000000,
+    this.fontFamily = '',
+    this.bold = false,
+    this.translucentBg = false,
+    this.overrideAssStyle = false,
+  });
+
+  /// 位置滑块 0..1；0 为默认（贴近画面底部），越大越靠上。
+  final double position;
+
+  /// 描边宽度 0..3，面板显示一位小数。
+  final double stroke;
+
+  /// 文字颜色 ARGB。
+  final int textColor;
+
+  /// 描边颜色 ARGB。
+  final int outlineColor;
+
+  /// 空串表示默认字体。
+  final String fontFamily;
+
+  final bool bold;
+
+  /// 半透明底：文字后面垫一块黑底，亮画面上也看得清。
+  final bool translucentBg;
+
+  /// 覆盖字幕自带样式：ASS 特效字幕也改用这里的样式。
+  final bool overrideAssStyle;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SubtitleStylePref &&
+          other.position == position &&
+          other.stroke == stroke &&
+          other.textColor == textColor &&
+          other.outlineColor == outlineColor &&
+          other.fontFamily == fontFamily &&
+          other.bold == bold &&
+          other.translucentBg == translucentBg &&
+          other.overrideAssStyle == overrideAssStyle;
+
+  @override
+  int get hashCode => Object.hash(
+        position,
+        stroke,
+        textColor,
+        outlineColor,
+        fontFamily,
+        bold,
+        translucentBg,
+        overrideAssStyle,
+      );
+
+  SubtitleStylePref copyWith({
+    double? position,
+    double? stroke,
+    int? textColor,
+    int? outlineColor,
+    String? fontFamily,
+    bool? bold,
+    bool? translucentBg,
+    bool? overrideAssStyle,
+  }) =>
+      SubtitleStylePref(
+        position: position ?? this.position,
+        stroke: stroke ?? this.stroke,
+        textColor: textColor ?? this.textColor,
+        outlineColor: outlineColor ?? this.outlineColor,
+        fontFamily: fontFamily ?? this.fontFamily,
+        bold: bold ?? this.bold,
+        translucentBg: translucentBg ?? this.translucentBg,
+        overrideAssStyle: overrideAssStyle ?? this.overrideAssStyle,
+      );
+
+  Map<String, Object?> toJson() => {
+        'position': position,
+        'stroke': stroke,
+        'textColor': textColor,
+        'outlineColor': outlineColor,
+        'fontFamily': fontFamily,
+        'bold': bold,
+        'translucentBg': translucentBg,
+        'overrideAssStyle': overrideAssStyle,
+      };
+
+  static SubtitleStylePref fromJson(Object? raw) {
+    if (raw is! Map) return const SubtitleStylePref();
+    double numOr(Object? value, double fallback) {
+      if (value is num) return value.toDouble();
+      return double.tryParse('${value ?? ''}') ?? fallback;
+    }
+
+    int colorOr(Object? value, int fallback) {
+      if (value is int) return value;
+      if (value is num) return value.toInt();
+      final text = '${value ?? ''}'.replaceFirst('#', '');
+      final parsed = int.tryParse(text, radix: 16);
+      if (parsed == null) return fallback;
+      return parsed < 0 ? fallback : (parsed | 0xFF000000);
+    }
+
+    final family = raw['fontFamily'];
+    return SubtitleStylePref(
+      position: numOr(raw['position'], 0).clamp(0.0, 1.0).toDouble(),
+      stroke: numOr(raw['stroke'], 1.0).clamp(0.0, 3.0).toDouble(),
+      textColor: colorOr(raw['textColor'], 0xFFFFFFFF),
+      outlineColor: colorOr(raw['outlineColor'], 0xFF000000),
+      fontFamily: family is String ? family : '',
+      bold: raw['bold'] == true,
+      translucentBg: raw['translucentBg'] == true,
+      overrideAssStyle: raw['overrideAssStyle'] == true,
+    );
+  }
+}
+
 /// Application settings, matching the original's `flutter.settings` map.
 ///
 /// Only the fields the rebuilt UI currently reads/writes are modelled; the
@@ -1470,16 +1694,24 @@ class AppSettings {
     this.playerVolume = 100,
     this.playerRate = 1.0,
     this.aspectFit = 'fit',
+    this.playerOrientation = 'auto',
     this.pictureAdjust = const {},
+    this.anime4kEnabled = false,
+    this.letterboxBlur = false,
+    this.picturePresets = const [],
     this.playerInfoFields = '',
     this.playLines = const {},
     this.infoPositions = const {},
     this.miniProgress = false,
     this.subtitlePref = 'auto',
     this.subtitleSize = 32,
+    this.subtitleStyle = const SubtitleStylePref(),
     this.secondarySubtitle = 'off',
     this.externalSubtitles = const {},
     this.danmakuEnabled = false,
+    this.danmakuAutoMatch = true,
+    this.danmakuPreferBuiltin = true,
+    this.danmakuStyle = const DanmakuStyle(),
     this.danmakuBlockTop = false,
     this.danmakuBlockBottom = false,
     this.danmakuSources = const [],
@@ -1635,14 +1867,30 @@ class AppSettings {
   final int playerVolume;
   final double playerRate;
 
-  /// 画面比例短码（`fit` / `stretch` / `fill` / `fitWidth` / `fitHeight` /
-  /// `crop`）。语义在 `services/picture.dart` 的 `AspectMode`，模型层只存短码。
+  /// 画面比例短码（`fit` / `fill` / `stretch` / `fitHeight` / `fitWidth` /
+  /// `ratio16x9` / `ratio4x3` / `ratio1x1` / `ratio9x16`）。语义在
+  /// `services/picture.dart` 的 `AspectMode`，模型层只存短码。
   final String aspectFit;
+
+  /// 播放页屏幕方向短码（`auto` / `landscape` / `portrait` /
+  /// `followPhone`）。语义在 `services/player_orientation.dart` 的
+  /// `PlayerOrientationMode`。
+  final String playerOrientation;
 
   /// 画面调节五个量（亮度/对比度/饱和度/色相/伽马），`{'brightness': -20}`，
   /// 值域 -100..100，缺省 = 原始画面。语义在 `services/picture.dart` 的
   /// `PictureAdjust`，模型层只存原始 JSON。
   final Map<String, int> pictureAdjust;
+
+  /// 播放页「Anime4K 增强」开关（MPV glsl-shaders 挂内置 CNN x2 着色器）。
+  final bool anime4kEnabled;
+
+  /// 播放页「黑边虚化」开关：比例对不上时用模糊的画面填满黑边。
+  final bool letterboxBlur;
+
+  /// 用户自己保存的画面调节预设（`[{name, brightness, contrast, saturation,
+  /// hue, gamma}]`）。内置三档在 `PicturePreset.builtIns`，不存这里。
+  final List<Map<String, dynamic>> picturePresets;
 
   /// 播放页常驻信息浮层要显示哪些信息（`resolution` / `frameRate` /
   /// `bitrate`），逗号分隔、按此顺序排列。空串 = 不显示浮层。语义在
@@ -1668,6 +1916,9 @@ class AppSettings {
   /// 所以这是一个真实的排版值，不是 mpv 的属性。
   final int subtitleSize;
 
+  /// 播放页「字幕 → 样式」页签的样式偏好。
+  final SubtitleStylePref subtitleStyle;
+
   /// 次字幕：`off` / `zh` / `en` / `ja` / `ko`。显示在画面上方，和主字幕组成
   /// 双语对照；语义在 `SecondarySubtitle`。
   final String secondarySubtitle;
@@ -1680,6 +1931,17 @@ class AppSettings {
 
   /// 弹幕总开关。关掉之后播放页不再向弹幕源发请求，画面上也不再叠一层。
   final bool danmakuEnabled;
+
+  /// 自动匹配弹幕：开着时进播放页 / 换集按片名和集数去源里找；关掉后只有
+  /// 在播放页「选择弹幕」里手动选过才显示弹幕。
+  final bool danmakuAutoMatch;
+
+  /// 优先用视频自带的弹幕：源或平台自带弹幕时先用它，没有再用软件的弹幕源；
+  /// 关掉则反过来。默认开，对齐原版面板。
+  final bool danmakuPreferBuiltin;
+
+  /// 播放页弹幕面板里的样式参数（不透明度、字号、粗细、描边、显示区域、滚动时长）。
+  final DanmakuStyle danmakuStyle;
 
   /// 屏蔽顶部 / 底部固定弹幕——护住画面下沿的字幕和控制条。滚动弹幕不受影响。
   final bool danmakuBlockTop;
@@ -1832,16 +2094,24 @@ class AppSettings {
     int? playerVolume,
     double? playerRate,
     String? aspectFit,
+    String? playerOrientation,
     Map<String, int>? pictureAdjust,
+    bool? anime4kEnabled,
+    bool? letterboxBlur,
+    List<Map<String, dynamic>>? picturePresets,
     String? playerInfoFields,
     Map<String, String>? playLines,
     Map<String, String>? infoPositions,
     bool? miniProgress,
     String? subtitlePref,
     int? subtitleSize,
+    SubtitleStylePref? subtitleStyle,
     String? secondarySubtitle,
     Map<String, String>? externalSubtitles,
     bool? danmakuEnabled,
+    bool? danmakuAutoMatch,
+    bool? danmakuPreferBuiltin,
+    DanmakuStyle? danmakuStyle,
     bool? danmakuBlockTop,
     bool? danmakuBlockBottom,
     List<Map<String, Object?>>? danmakuSources,
@@ -1943,16 +2213,24 @@ class AppSettings {
       playerVolume: playerVolume ?? this.playerVolume,
       playerRate: playerRate ?? this.playerRate,
       aspectFit: aspectFit ?? this.aspectFit,
+      playerOrientation: playerOrientation ?? this.playerOrientation,
       pictureAdjust: pictureAdjust ?? this.pictureAdjust,
+      anime4kEnabled: anime4kEnabled ?? this.anime4kEnabled,
+      letterboxBlur: letterboxBlur ?? this.letterboxBlur,
+      picturePresets: picturePresets ?? this.picturePresets,
       playerInfoFields: playerInfoFields ?? this.playerInfoFields,
       playLines: playLines ?? this.playLines,
       infoPositions: infoPositions ?? this.infoPositions,
       miniProgress: miniProgress ?? this.miniProgress,
       subtitlePref: subtitlePref ?? this.subtitlePref,
       subtitleSize: subtitleSize ?? this.subtitleSize,
+      subtitleStyle: subtitleStyle ?? this.subtitleStyle,
       secondarySubtitle: secondarySubtitle ?? this.secondarySubtitle,
       externalSubtitles: externalSubtitles ?? this.externalSubtitles,
       danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
+      danmakuAutoMatch: danmakuAutoMatch ?? this.danmakuAutoMatch,
+      danmakuPreferBuiltin: danmakuPreferBuiltin ?? this.danmakuPreferBuiltin,
+      danmakuStyle: danmakuStyle ?? this.danmakuStyle,
       danmakuBlockTop: danmakuBlockTop ?? this.danmakuBlockTop,
       danmakuBlockBottom: danmakuBlockBottom ?? this.danmakuBlockBottom,
       danmakuSources: danmakuSources ?? this.danmakuSources,
@@ -2053,16 +2331,26 @@ class AppSettings {
     'playerVolume': playerVolume,
     'playerRate': playerRate,
     'aspectFit': aspectFit,
+    'playerOrientation': playerOrientation,
     'pictureAdjust': pictureAdjust,
+    'anime4kEnabled': anime4kEnabled,
+    'letterboxBlur': letterboxBlur,
+    'picturePresets': [
+      for (final preset in picturePresets) Map<String, dynamic>.from(preset),
+    ],
     'playerInfoFields': playerInfoFields,
     'playLines': playLines,
     'infoPositions': infoPositions,
     'miniProgress': miniProgress,
     'subtitlePref': subtitlePref,
     'subtitleSize': subtitleSize,
+    'subtitleStyle': subtitleStyle.toJson(),
     'secondarySubtitle': secondarySubtitle,
     'externalSubtitles': externalSubtitles,
     'danmakuEnabled': danmakuEnabled,
+    'danmakuAutoMatch': danmakuAutoMatch,
+    'danmakuPreferBuiltin': danmakuPreferBuiltin,
+    'danmakuStyle': danmakuStyle.toJson(),
     'danmakuBlockTop': danmakuBlockTop,
     'danmakuBlockBottom': danmakuBlockBottom,
     'danmakuSources': danmakuSources,
@@ -2211,18 +2499,29 @@ class AppSettings {
       playerVolume: pop('playerVolume', 100),
       playerRate: pop('playerRate', 1.0),
       aspectFit: pop('aspectFit', 'fit'),
+      playerOrientation: pop('playerOrientation', 'auto'),
       pictureAdjust: _readIntMap(extra.remove('pictureAdjust')),
+      anime4kEnabled: pop('anime4kEnabled', false),
+      letterboxBlur: pop('letterboxBlur', false),
+      picturePresets: [
+        for (final raw in (extra.remove('picturePresets') as List?) ?? const [])
+          if (raw is Map) Map<String, dynamic>.from(raw),
+      ],
       playerInfoFields: pop('playerInfoFields', ''),
       playLines: _readStringMap(extra.remove('playLines')),
       infoPositions: _readStringMap(extra.remove('infoPositions')),
       miniProgress: pop('miniProgress', false),
       subtitlePref: _readSubtitlePref(extra.remove('subtitlePref')),
       subtitleSize: _readSubtitleSize(extra.remove('subtitleSize')),
+      subtitleStyle: SubtitleStylePref.fromJson(extra.remove('subtitleStyle')),
       secondarySubtitle: _readSecondarySubtitle(
         extra.remove('secondarySubtitle'),
       ),
       externalSubtitles: _readStringMap(extra.remove('externalSubtitles')),
       danmakuEnabled: pop('danmakuEnabled', false),
+      danmakuAutoMatch: pop('danmakuAutoMatch', true),
+      danmakuPreferBuiltin: pop('danmakuPreferBuiltin', true),
+      danmakuStyle: DanmakuStyle.fromJson(extra.remove('danmakuStyle')),
       danmakuBlockTop: pop('danmakuBlockTop', false),
       danmakuBlockBottom: pop('danmakuBlockBottom', false),
       danmakuSources: _readDanmakuSources(extra.remove('danmakuSources')),
@@ -2409,6 +2708,8 @@ List<Map<String, Object?>> _readDanmakuSources(Object? raw) {
     final id = '${item['id'] ?? ''}'.trim();
     final name = '${item['name'] ?? ''}'.trim();
     if (id.isEmpty || name.isEmpty) continue;
+    final pluginPath = '${item['pluginPath'] ?? ''}'.trim();
+    final pluginVersion = '${item['pluginVersion'] ?? ''}'.trim();
     out.add({
       'id': id,
       'name': name,
@@ -2416,6 +2717,10 @@ List<Map<String, Object?>> _readDanmakuSources(Object? raw) {
       'appId': '${item['appId'] ?? ''}',
       'appSecret': '${item['appSecret'] ?? ''}',
       'enabled': item['enabled'] != false,
+      // 本机插件的信息必须跟着设置一起落盘，否则重启后插件源会退化成
+      // 一个指向安装地址的普通 HTTP 源，播放时既跑不起来也认不出是插件。
+      if (pluginPath.isNotEmpty) 'pluginPath': pluginPath,
+      if (pluginVersion.isNotEmpty) 'pluginVersion': pluginVersion,
     });
   }
   return out;

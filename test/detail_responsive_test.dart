@@ -236,8 +236,9 @@ void main() {
     await pumpDetail(tester, 640, item);
 
     expect(overflows, isEmpty, reason: '选集筛选行应换行而不是横向溢出');
-    // 换行后所有筛选项与总数仍在，不是被裁掉。
-    for (final label in ['原集名', '正序', '定位', '共 30 集']) {
+    // 换行后所有筛选项与总数仍在，不是被裁掉。总开关默认关闭时显示原集名，
+    // 切换钮文字是点击目标「整理后」。
+    for (final label in ['整理后', '正序', '定位', '共 30 集']) {
       expect(find.text(label), findsOneWidget, reason: '$label 应仍可见');
     }
   });

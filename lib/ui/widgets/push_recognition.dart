@@ -273,6 +273,8 @@ class _GroupLabel extends StatelessWidget {
           text,
           style: TextStyle(
             fontSize: LcbType.bodyLarge,
+            // 与设置页 _GroupLabel 同权重：分组题注是半粗体。
+            fontWeight: FontWeight.w600,
             color: LcbColors.settingsQuiet,
           ),
         ),

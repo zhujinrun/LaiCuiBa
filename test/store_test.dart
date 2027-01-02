@@ -8,6 +8,7 @@ import 'package:lai_cui_ba/models/models.dart';
 import 'package:lai_cui_ba/services/danmaku/danmaku_api.dart';
 import 'package:lai_cui_ba/services/playback_clock.dart';
 import 'package:lai_cui_ba/services/picture.dart';
+import 'package:lai_cui_ba/services/player_orientation.dart';
 import 'package:lai_cui_ba/services/player_info.dart';
 import 'package:lai_cui_ba/services/script_runtime.dart';
 import 'package:lai_cui_ba/services/skip_rule.dart';
@@ -324,6 +325,35 @@ void main() {
         'pictureAdjust': {'brightness': 500},
       });
       expect(clamped.pictureAdjust['brightness'], 100);
+    });
+
+    test('anime4k, letterboxBlur and picturePresets round-trip with defaults', () {
+      final defaults = AppSettings.fromJson({});
+      expect(defaults.anime4kEnabled, isFalse);
+      expect(defaults.letterboxBlur, isFalse);
+      expect(defaults.picturePresets, isEmpty);
+
+      final s = AppSettings.fromJson({
+        'anime4kEnabled': true,
+        'letterboxBlur': true,
+        'picturePresets': [
+          {'name': '夜间', 'contrast': 9, 'gamma': 4},
+        ],
+      });
+      final back = AppSettings.fromJson(s.toJson());
+      expect(back.anime4kEnabled, isTrue);
+      expect(back.letterboxBlur, isTrue);
+      expect(back.picturePresets, [
+        {'name': '夜间', 'contrast': 9, 'gamma': 4},
+      ]);
+    });
+
+    test('playerOrientation round-trips and defaults to auto', () {
+      final s = AppSettings.fromJson({'playerOrientation': 'landscape'});
+      expect(s.playerOrientation, 'landscape');
+      final back = AppSettings.fromJson(s.toJson());
+      expect(back.playerOrientation, 'landscape');
+      expect(AppSettings.fromJson({}).playerOrientation, 'auto');
     });
 
     test('playerInfoFields and miniProgress round-trip', () {
@@ -892,6 +922,43 @@ void main() {
       final reloaded = await AppStore.load();
       expect(reloaded.aspectFit, 'fitWidth');
       expect(reloaded.pictureAdjust.brightness, -30);
+    });
+
+    test('saveAnime4kEnabled, saveLetterboxBlur and savePicturePresets persist',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await AppStore.load();
+      expect(store.anime4kEnabled, isFalse);
+      expect(store.letterboxBlur, isFalse);
+      expect(store.picturePresets, isEmpty);
+
+      await store.saveAnime4kEnabled(true);
+      await store.saveLetterboxBlur(true);
+      await store.savePicturePresets(const [
+        PicturePreset(name: '夜间', adjust: PictureAdjust(contrast: 9)),
+      ]);
+      expect(store.anime4kEnabled, isTrue);
+      expect(store.letterboxBlur, isTrue);
+      expect(store.picturePresets.single.name, '夜间');
+      expect(store.picturePresets.single.adjust.contrast, 9);
+
+      final reloaded = await AppStore.load();
+      expect(reloaded.anime4kEnabled, isTrue);
+      expect(reloaded.letterboxBlur, isTrue);
+      expect(reloaded.picturePresets.single.name, '夜间');
+      expect(reloaded.picturePresets.single.adjust.contrast, 9);
+    });
+
+    test('savePlayerOrientation remembers across a reload', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = await AppStore.load();
+      expect(store.playerOrientation, PlayerOrientationMode.auto);
+
+      await store.savePlayerOrientation('followPhone');
+      expect(store.playerOrientation, PlayerOrientationMode.followPhone);
+
+      final reloaded = await AppStore.load();
+      expect(reloaded.playerOrientation, PlayerOrientationMode.followPhone);
     });
 
     test('playerInfoFields and miniProgress remember across a reload', () async {
@@ -1695,18 +1762,23 @@ void main() {
       expect(store.skipRuleFor('三体').outro, const Duration(seconds: 60));
     });
 
-    test('总开关关掉时本剧设置也不能绕过', () async {
+    test('全局默认关掉只停全局默认，本剧覆盖仍然生效', () async {
       final store = await fresh();
       await store.setSkipOverride('三体', const SkipOverride(introMs: 15000));
       await store.updateSettings(
         store.settings.copyWith(skipIntroOutro: false),
       );
 
-      expect(store.skipRuleFor('三体'), SkipRule.none);
+      // 三体：片头是本剧设的 15 秒，仍生效；片尾没单独设，全局默认关了就不跳。
+      expect(store.skipRuleFor('三体').intro, const Duration(seconds: 15));
+      expect(store.skipRuleFor('三体').outro, Duration.zero);
+      // 没单独设过的剧：全局默认关闭，全部不跳。
+      expect(store.skipRuleFor('狂飙'), SkipRule.none);
       // 关掉不等于删掉：再打开还是原来那组。
       expect(store.settings.skipOverrides, hasLength(1));
       await store.updateSettings(store.settings.copyWith(skipIntroOutro: true));
       expect(store.skipRuleFor('三体').intro, const Duration(seconds: 15));
+      expect(store.skipRuleFor('三体').outro, const Duration(seconds: 60));
     });
 
     test('清除本剧设置会整条删掉，不留空壳', () async {

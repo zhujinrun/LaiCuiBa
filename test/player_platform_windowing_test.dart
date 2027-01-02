@@ -170,6 +170,36 @@ void main() {
     );
   });
 
+  test('弹幕面板 / 选择弹幕抽屉打开时，控制栏让位', () {
+    expect(
+      playerChromeVisible(
+        controlsVisible: true,
+        hasOpenError: false,
+        panelHidesChrome: true,
+      ),
+      isFalse,
+      reason: '弹幕面板或选择弹幕抽屉开着时，底栏与顶栏不叠在面板上',
+    );
+    expect(
+      playerChromeVisible(
+        controlsVisible: true,
+        hasOpenError: false,
+        panelHidesChrome: false,
+      ),
+      isTrue,
+      reason: '关掉面板后控制栏回来',
+    );
+    expect(
+      playerChromeVisible(
+        controlsVisible: false,
+        hasOpenError: true,
+        panelHidesChrome: true,
+      ),
+      isFalse,
+      reason: '面板优先于错误钉住，避免控制栏压回面板',
+    );
+  });
+
   testWidgets('底栏画中画按钮：桌面回调在时显示，Android 传 null 则不摆',
       (tester) async {
     await _wide(tester);

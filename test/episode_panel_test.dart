@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lai_cui_ba/services/track_choice.dart';
 import 'package:lai_cui_ba/ui/widgets/episode_panel.dart';
+import 'package:lai_cui_ba/ui/widgets/player_panel_chrome.dart';
 import 'package:lai_cui_ba/ui/widgets/track_panel.dart';
 
 Future<void> _wide(WidgetTester tester) async {
@@ -94,15 +95,18 @@ void main() {
     expect(find.text('第3集'), findsOneWidget);
     expect(find.text('第4集'), findsNothing);
 
-    await tester.tap(find.text('正序'));
+    await tester.tap(find.byKey(const ValueKey('episode-sort-toggle')));
     await tester.pumpAndSettle();
-    expect(find.text('倒序'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
-    expect(find.text('第12集'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('第12集')).dy,
+      lessThan(tester.getTopLeft(find.text('第11集')).dy),
+      reason: '点排序图标后按倒序展示',
+    );
   });
 
-  testWidgets('切换线路平时收起，点顶栏同款按钮展开在剧集上方', (tester) async {
+  testWidgets('剧集与线路拆成两个页签，点「线路」显示线路并隐藏剧集', (tester) async {
     await _wide(tester);
     final picked = <int>[];
     await tester.pumpWidget(
@@ -121,38 +125,37 @@ void main() {
       ),
     );
 
-    // 默认收起：不占选集列表的位置，只有顶栏按钮。
-    expect(find.byKey(const ValueKey('episode-tracks-toggle')), findsOneWidget);
-    expect(find.text('切换线路'), findsOneWidget);
-    expect(find.text('线路'), findsNothing);
-    expect(find.text('线路一'), findsNothing);
-    // 选集原有的标题、集数仍在。
+    expect(find.byType(PlayerDrawerTabs), findsOneWidget);
+    expect(find.text('剧集'), findsOneWidget);
+    expect(find.text('线路'), findsOneWidget);
     expect(find.text('选集'), findsOneWidget);
     expect(find.text('共 3 集'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('episode-tracks-toggle')));
-    await tester.pumpAndSettle();
-    expect(find.text('收起线路'), findsOneWidget);
-    expect(find.text('线路'), findsOneWidget);
-    expect(find.text('线路一'), findsOneWidget);
-    expect(
-      tester.getTopLeft(find.text('线路一')).dy,
-      lessThan(tester.getTopLeft(find.byKey(const ValueKey('episode-chip-0'))).dy),
-      reason: '展开后线路要在剧集列表上方',
+    expect(find.byKey(const ValueKey('episode-chip-0')), findsOneWidget);
+    expect(find.text('线路一'), findsNothing);
+    final episodeCard = tester.getRect(
+      find.byKey(const ValueKey('episode-chip-0')),
     );
+
+    await tester.tap(find.text('线路'));
+    await tester.pumpAndSettle();
+    expect(find.text('线路一'), findsOneWidget);
+    expect(find.byKey(const ValueKey('episode-chip-0')), findsNothing);
+    final lineCard = tester.getRect(find.byType(PlayerChoiceCard).first);
+    expect(lineCard.left, episodeCard.left);
+    expect(lineCard.right, episodeCard.right);
+    expect(find.text('共 3 集'), findsNothing);
 
     await tester.tap(find.text('线路二'));
     await tester.pump();
     expect(picked, [1]);
 
-    // 再点一次收回去。
-    await tester.tap(find.byKey(const ValueKey('episode-tracks-toggle')));
+    await tester.tap(find.text('剧集'));
     await tester.pumpAndSettle();
     expect(find.text('线路一'), findsNothing);
     expect(find.byKey(const ValueKey('episode-chip-0')), findsOneWidget);
   });
 
-  testWidgets('切线路重开时线路区已经展开，不用再点一次', (tester) async {
+  testWidgets('切线路重开时默认落在线路页签，不用再点一次', (tester) async {
     await _wide(tester);
     await tester.pumpWidget(
       _wrap(
@@ -171,20 +174,17 @@ void main() {
       ),
     );
 
-    expect(find.text('收起线路'), findsOneWidget);
-    expect(find.text('线路'), findsOneWidget);
     expect(find.text('线路一'), findsOneWidget);
     expect(find.text('线路二'), findsOneWidget);
-    // 剧集列表还在，新线路的选中状态由调用方传入。
-    expect(find.byKey(const ValueKey('episode-chip-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('episode-chip-1')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('episode-tracks-toggle')));
+    await tester.tap(find.text('剧集'));
     await tester.pumpAndSettle();
     expect(find.text('线路一'), findsNothing);
-    expect(find.text('切换线路'), findsOneWidget);
+    expect(find.byKey(const ValueKey('episode-chip-1')), findsOneWidget);
   });
 
-  testWidgets('搜索剧集时收线路区，关掉搜索再回来', (tester) async {
+  testWidgets('搜索只在剧集页签生效，切到线路会退出搜索', (tester) async {
     await _wide(tester);
     await tester.pumpWidget(
       _wrap(
@@ -202,23 +202,22 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byKey(const ValueKey('episode-tracks-toggle')));
-    await tester.pumpAndSettle();
-    expect(find.text('线路一'), findsOneWidget);
-
     await tester.tap(find.byIcon(Icons.search));
     await tester.pumpAndSettle();
-    expect(find.text('线路'), findsNothing, reason: '搜索时别跟剧集结果抢位置');
-    expect(find.text('线路一'), findsNothing);
-    expect(
-      find.byKey(const ValueKey('episode-tracks-toggle')),
-      findsNothing,
-      reason: '搜索时顶栏不摆线路开关',
-    );
-
-    await tester.tap(find.byIcon(Icons.search_off));
+    await tester.enterText(find.byType(TextField), '第2');
     await tester.pumpAndSettle();
-    expect(find.text('线路一'), findsOneWidget, reason: '关掉搜索回到展开状态');
+    expect(find.text('第2集'), findsOneWidget);
+    expect(find.text('第1集'), findsNothing);
+
+    await tester.tap(find.text('线路'));
+    await tester.pumpAndSettle();
+    expect(find.text('线路一'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    await tester.tap(find.text('剧集'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('episode-chip-0')), findsOneWidget);
+    expect(find.byIcon(Icons.search), findsOneWidget);
   });
 
   testWidgets('没有剧集只有线路时，抽屉标题改为切换线路', (tester) async {
@@ -245,9 +244,9 @@ void main() {
     expect(find.byIcon(Icons.search), findsNothing);
     expect(find.text('没有匹配的剧集'), findsNothing);
     expect(
-      find.byKey(const ValueKey('episode-tracks-toggle')),
+      find.byType(PlayerDrawerTabs),
       findsNothing,
-      reason: '没有剧集时整个抽屉就是来选线路的，不用再点开',
+      reason: '没有剧集时整个抽屉就是来选线路的，不用再摆页签',
     );
   });
 
@@ -266,5 +265,46 @@ void main() {
     expect(find.text('线路'), findsNothing);
     expect(find.text('切换线路'), findsNothing);
     expect(find.text('选集'), findsOneWidget);
+  });
+
+  testWidgets('选集沿用字幕抽屉外壳：贴边通栏、360 宽、圆形关闭钮生效', (tester) async {
+    await _wide(tester);
+    var closed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              Positioned(
+                top: 0,
+                right: 0,
+                bottom: 0,
+                child: EpisodePanel(
+                  episodes: const ['第1集', '第2集'],
+                  currentIndex: 0,
+                  onPick: (_) {},
+                  onClose: () => closed++,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final shell = tester.widget<PlayerDrawerShell>(
+      find.byType(PlayerDrawerShell),
+    );
+    expect(shell.width, 360);
+    expect(shell.title, '选集');
+    final rect = tester.getRect(find.byType(PlayerDrawerShell));
+    expect(rect.right, 1920);
+    expect(rect.width, 360);
+    expect(rect.top, 0);
+    expect(rect.bottom, 1040);
+
+    await tester.tap(find.byKey(const ValueKey('episode-panel-close')));
+    await tester.pump();
+    expect(closed, 1);
   });
 }

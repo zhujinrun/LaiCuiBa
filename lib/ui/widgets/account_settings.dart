@@ -26,6 +26,7 @@ import 'settings_row_layout.dart';
 import 'lcb_dialog_shell.dart' show LcbDialogShell;
 import 'remote_dialog_scope.dart' show showRemoteDialog;
 import 'remote_focusable.dart';
+import 'subtitle_sites_settings.dart' show SubtitleSitesSettings;
 
 Color get _fill => LcbColors.dialogGroup;
 /// 1.1.9 输入框底色比卡片深一档，边界靠这块底色而不是描边。
@@ -105,7 +106,7 @@ class AccountSettingsContent extends StatelessWidget {
               icon: CupertinoIcons.chat_bubble_fill,
               color: LcbColors.sysOrange,
               title: '字幕网站',
-              subtitle: '播放页搜索在线字幕用的 SubHD、射手网、OpenSubtitles',
+              subtitle: '字幕账号凭据与自定义搜索源，播放页搜在线字幕用',
               onTap: () => onOpen('账号字幕网站'),
             ),
             const _Divider(),
@@ -907,11 +908,12 @@ class _AccountSubtitleSitesContentState extends State<AccountSubtitleSitesConten
     return value is String ? value : '';
   }
 
+  /// 开关缺省视为开：三家都已接入搜索，开关只用来关掉某一个站。
   bool _enabled(String service) {
     final raw = _config[service];
     return raw is Map && raw['enabled'] is bool
         ? raw['enabled'] as bool
-        : service == 'subhd' || service == 'assrt';
+        : true;
   }
 
   void _setEnabled(String service, bool value) {
@@ -954,9 +956,10 @@ class _AccountSubtitleSitesContentState extends State<AccountSubtitleSitesConten
           _Card(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: _SwitchRow(
+              child:               _SwitchRow(
                 title: '使用 SubHD',
-                subTitle: '中文字幕最多，不用账号',
+                subTitle:
+                    '已接入站内搜索与下载；站点有公众号验证等风控，被拦时按提示换其他字幕站',
                 value: _enabled('subhd'),
                 onChanged: (value) {
                   _setEnabled('subhd', value);
@@ -988,7 +991,9 @@ class _AccountSubtitleSitesContentState extends State<AccountSubtitleSitesConten
                   const _Divider(indent: 50),
                   const SizedBox(height: 12),
                   LText(
-                    '在 assrt.net 注册登录后，到“我的信息”页面复制 API Token。',
+                    '在 assrt.net 注册登录后，到“我的信息”页面复制 API Token。'
+                    '填好后播放页的「搜索在线字幕」会自动搜射手网，'
+                    '个人免费、20 次/分钟。',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: LcbType.caption, color: LcbColors.settingsQuiet),
                   ),
@@ -1010,7 +1015,8 @@ class _AccountSubtitleSitesContentState extends State<AccountSubtitleSitesConten
                 children: [
                   _SwitchRow(
                     title: '使用 OpenSubtitles',
-                    subTitle: '外文字幕最全',
+                    subTitle:
+                        '已接入官方搜索与下载；免费账号每 24 小时约 20 次下载',
                     value: _enabled('opensubtitles'),
                     onChanged: (value) => _setEnabled('opensubtitles', value),
                   ),
@@ -1053,6 +1059,14 @@ class _AccountSubtitleSitesContentState extends State<AccountSubtitleSitesConten
               ),
             ),
           ),
+          // 「字幕网站」入口从 设置 > 播放 > 字幕 并到这里的自定义搜索源：
+          // 搜索源（URL 模板 + 请求头）与账号凭据同属一个页面，和原版的
+          // 「全部字幕功能在 账号管理 > 字幕网站」结构一致。组件自带添加
+          // 卡片、原版说明与站点列表，走 StoreScope 自取 subtitleSites。
+          const SizedBox(height: 18),
+          const _GroupLabel('自定义搜索源'),
+          const SubtitleSitesSettings(),
+          const SizedBox(height: 18),
           const _Note(
             '这些设置只保存在本机，不进备份。下载的字幕记在这一集上，'
             '下次播这一集会自动挂上。',
@@ -1180,6 +1194,8 @@ class _GroupLabel extends StatelessWidget {
           text,
           style: TextStyle(
             fontSize: LcbType.bodyLarge,
+            // 与设置页 _GroupLabel 同权重：分组题注是半粗体。
+            fontWeight: FontWeight.w600,
             color: LcbColors.settingsQuiet,
           ),
         ),

@@ -54,6 +54,13 @@ class _MetaRuntime implements WidgetRuntimeApi {
   Future<WidgetDetail?> detail(String scriptPath, String link) async => null;
 
   @override
+  Future<Object?> invoke(
+    String scriptPath,
+    String functionName,
+    Map<String, dynamic> params,
+  ) async => null;
+
+  @override
   String get recentLog => '';
 
   @override

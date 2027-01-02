@@ -90,7 +90,8 @@ class FakeDanmaku {
     if (path == '/api/v2/search/episodes') {
       final episode = request.uri.queryParameters['episode'] ?? '';
       final animeName = request.uri.queryParameters['anime'] ?? '';
-      final hit = matched && animeName.contains('三体') && episode == '3';
+      final hit =
+          matched && animeName.contains('三体') && (episode == '3' || episode.isEmpty);
       request.response.write(jsonEncode({
         'errorCode': 0,
         'animes': hit

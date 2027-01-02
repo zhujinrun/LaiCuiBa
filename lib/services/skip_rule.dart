@@ -79,6 +79,22 @@ class SkipRule {
   String toString() => 'SkipRule(intro: $intro, outro: $outro)';
 }
 
+/// 一份本剧覆盖能不能落地：与全局默认合并后，按这部片的总时长校验。
+///
+/// 返回合并后的生效规则；越界（单项超过片长 40%、合计超过 50%、不足 1 秒）
+/// 返回 null，调用方应提示"未保存"并保留原设置。空覆盖（全部跟随全局）永远
+/// 接受；总时长未知（还没拿到时长）时也先接受，等有时长了再按护栏判。
+SkipRule? acceptSkipChange(
+  SkipRule global,
+  SkipOverride next,
+  Duration total,
+) {
+  final merged = global.mergeOverride(next);
+  if (merged.isEmpty) return merged;
+  if (total <= Duration.zero) return merged;
+  return merged.plausibleFor(total) ? merged : null;
+}
+
 /// 某个作品（一部剧 / 一部电影）单独设的片头片尾。
 ///
 /// 为什么需要它：每部剧的片头长短不一样。设置页那一组是"没单独设过的作品都用

@@ -38,6 +38,9 @@ import '../../services/credential_backup.dart'
     show CredentialBackup, CredentialDecryptException;
 import '../../services/custom_fonts.dart';
 import '../../services/danmaku/danmaku_api.dart';
+import '../../services/danmaku/danmaku_plugin.dart'
+    show installDanmakuPluginFromFile, installDanmakuPluginFromUrl;
+import '../../services/danmaku/source_danmaku.dart' show danmakuTimeoutFor;
 import '../../services/data_locale.dart';
 import '../../services/github_mirrors.dart';
 import '../../services/history_sync.dart' show HistorySyncStatus;
@@ -52,7 +55,6 @@ import '../../services/short_drama_preload.dart';
 import '../../services/store.dart';
 import '../../services/system_browser.dart' show openInSystemBrowser;
 import '../../services/tmdb_cache.dart';
-import '../../services/track_choice.dart';
 import '../../services/tv_lan_control_session.dart'
     show TvLanControlSession, TvLanDevice;
 import '../../services/tv_lan_host.dart' show TvLanHost;
@@ -124,9 +126,7 @@ import '../widgets/account_settings.dart'
         TmdbSettingsContent;
 import '../widgets/kernel_dialog.dart';
 import '../widgets/playback_logs_dialog.dart' show showPlaybackLogsDialog;
-import '../widgets/subtitle_sites_settings.dart';
 import '../widgets/update_dialog.dart' show showUpdateDialog;
-import '../widgets/subtitle_style.dart';
 import 'package:lai_cui_ba/ui/widgets/remote_dialog_scope.dart';
 
 import '../widgets/l10n_text.dart';
@@ -214,6 +214,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 「组件」页的局部状态：搜索框默认收起，点页头放大镜才展开。
   bool _widgetSearching = false;
+
+  /// 「弹幕源」测速：进行中标记与每个源的最近一次结果（只存在于本页生命周期）。
+  bool _danmakuSpeeding = false;
+  final Map<String, _DanmakuSpeedResult> _danmakuSpeedResults = {};
   final TextEditingController _widgetQuery = TextEditingController();
   final FocusNode _widgetSearchFocus = FocusNode();
 
@@ -398,6 +402,19 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final sub in _indexedSubs) {
       collect(_subRows(sub, store), sub, '');
     }
+    // AI 大模型子页是整块 widget（用的是自己的卡片行，不是 _Row），
+    // collect() 索引不到它里面的「集名与标题净化」分组；手工补一条，
+    // 保证搜「集名」能定位到 AI 大模型页。fromRoot 使点击后
+    // 打开子页顶部即可，不做必然落空的行内滚动定位。
+    result.add(
+      const SettingsSearchEntry(
+        title: '集名与标题净化',
+        subtitle: '详情页集名、搜索结果标题净化',
+        path: '设置 › AI 大模型 › 集名与标题净化',
+        subPage: 'AI 大模型',
+        fromRoot: true,
+      ),
+    );
     // De-duplicate by title+sub: a few rows are intentionally reachable from
     // two places (e.g. 弹幕源) and should not produce two identical results.
     final seen = <String>{};
@@ -412,7 +429,6 @@ class _SettingsPageState extends State<SettingsPage> {
     '导航栏',
     '搜索与输入',
     '播放',
-    '字幕',
     '弹幕源',
     '媒体徽章',
     '内置徽章',
@@ -582,7 +598,8 @@ class _SettingsPageState extends State<SettingsPage> {
         action: _openLocalFolder,
       );
     } else if (sub == '弹幕源') {
-      // 1.1.9 页头「+」直接进三选一，和空态里的「添加弹幕源」同一入口。
+      // 原版页头：标题旁「测速」+ 右侧「+」；「+」直接进三选一。
+      header.setInlineAction(label: '测速', action: _runDanmakuSpeedTest);
       header.setExtraAction(
         icon: CupertinoIcons.plus,
         action: _addDanmakuSource,
@@ -655,6 +672,7 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
       if (parent == '弹幕源') {
+        header.setInlineAction(label: '测速', action: _runDanmakuSpeedTest);
         header.setExtraAction(
           icon: CupertinoIcons.plus,
           action: _addDanmakuSource,
@@ -908,8 +926,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return _navBarRows(store);
       case '搜索与输入':
         return _searchInputRows(store);
-      case '集名与标题净化':
-        return _titleCleanRows(store);
+      // 「集名与标题净化」独立子页已拆除：能力全部并入 AI 大模型子页的同名
+      // 分组（同一份 titleClean* 设置字段），对齐原版 IA——原版没有播放侧入口。
       case '播放':
         return _playbackRows(store);
       case '内核设置':
@@ -918,10 +936,6 @@ class _SettingsPageState extends State<SettingsPage> {
         return _playerButtonLayoutRows(store);
       case '硬解兼容模式':
         return _codecCompatRows(store);
-      case '字幕':
-        return _subtitleRows(store);
-      case '字幕网站':
-        return const [SubtitleSitesSettings()];
       case '弹幕源':
         return _danmakuSourceRows(store);
       case '组件':
@@ -1272,14 +1286,6 @@ class _SettingsPageState extends State<SettingsPage> {
         message: '打开失败：$e',
       );
     }
-  }
-
-  Future<void> _showAiTranslationSettings() async {
-    final store = StoreScope.of(context);
-    await showRemoteDialog<void>(
-      context: context,
-      builder: (_) => _AiTranslationDialog(store: store),
-    );
   }
 
   Future<void> _showKernelDialog() async => showKernelDialog(context);
@@ -2647,79 +2653,6 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   ];
 
-  /// 集名与标题净化（对齐 1.1.9「集名与标题净化」子页）。
-  /// 只改显示，不影响播放和续播；没配置大模型时用本地规则，AI 出错也退回本地规则。
-  List<Widget> _titleCleanRows(AppStore store) {
-    final s = store.settings;
-    return [
-      const _Note(
-        '网盘资源常把剧名写乱来躲审核（生活%大 炸1季12）。'
-        '配置了大模型用 AI 整理；没配置时按本地规则整理（去掉插进去的符号、'
-        '清晰度编码标签，认出季集号），AI 出错时也退回本地规则。'
-        '只改显示，不影响播放和续播。',
-        topGap: 0,
-      ),
-      const _GroupLabel('开关'),
-      _Group(
-        rows: [
-          _Row(
-            icon: CupertinoIcons.wand_stars,
-            color: LcbColors.sysIndigo,
-            title: '集名乱时自动整理',
-            subtitle: '开启后按下面的作用面净化显示',
-            toggle: true,
-            toggleValue: s.titleCleanEnabled,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanEnabled: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.list_bullet,
-            color: LcbColors.sysBlue,
-            title: '详情页集名净化',
-            subtitle: '选集列表显示整理后的集名',
-            toggle: true,
-            toggleValue: s.titleCleanDetail,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanDetail: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.search,
-            color: LcbColors.sysGreen,
-            title: '搜索结果标题净化',
-            subtitle: '搜索列表显示整理后的标题',
-            toggle: true,
-            toggleValue: s.titleCleanSearch,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanSearch: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.number,
-            color: LcbColors.sysTeal,
-            title: '只要集数（第12集）',
-            subtitle: '不显示片名与季号，只留集数',
-            toggle: true,
-            toggleValue: s.titleCleanOnlyNumber,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanOnlyNumber: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.sparkles,
-            color: LcbColors.sysPurple,
-            title: '使用 AI 整理',
-            subtitle: s.aiApiKey.trim().isEmpty
-                ? '没有配置大模型，当前按本地规则整理'
-                : '把集名与标题发给已配置的大模型整理，费用按服务商计价',
-            toggle: true,
-            toggleValue: s.titleCleanUseAi,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanUseAi: v)),
-          ),
-        ],
-      ),
-      const _Note('集名里没有集号时按列表顺序对应；整理过的集名、搜索结果标题会在下次打开时重新整理。'),
-    ];
-  }
-
   /// 1.1.9「搜索与输入」三个设置项，顺序、文案、右侧值与弹框形态逐行对齐
   /// 原版：平台列表布局 / 聚合搜索各一个单选弹框，遥控器键盘三选一，但应用内
   /// 自绘键盘本版未接入，选非关闭项给诚实说明不造假开关。
@@ -2967,19 +2900,21 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 跳过片头的总开关说明：时长没设时，开关打开也不会跳。
+  /// 「跳过片头片尾」开关的说明：它只是全局默认的开关，没单独设过的剧用它。
   String _skipRuleHint(AppStore store) {
-    if (!store.settings.skipIntroOutro) return '已关闭';
     final intro = store.settings.introSkipMs;
     final outro = store.settings.outroSkipMs;
-    if (intro <= 0 && outro <= 0) return '开关已开，但还没设时长，暂时不会跳';
-    return '按下面设置的秒数自动跳过';
+    if (!store.settings.skipIntroOutro) {
+      return '全局默认已关闭：未单独设置的剧不跳，本剧设置仍生效';
+    }
+    if (intro <= 0 && outro <= 0) return '全局默认已开启，但还没设时长，暂时不会跳';
+    return '全局默认：未单独设置的剧按下面秒数自动跳过';
   }
 
   String _skipLabel(int ms) => ms <= 0 ? '未设置' : '${ms ~/ 1000} 秒';
 
-  /// 设置片头/片尾时长。0 表示清除，和播放页「本剧设置」的语义一致。
-  /// 总开关关闭时时长不可设置，打开对应弹框的入口也一并禁用。
+  /// 全局默认关闭时这两行禁用（保留已填数值），开启后生效；本剧覆盖在播放页
+  /// 设置，不受这里影响。
   Future<void> _editSkip(AppStore store, {required bool intro}) async {
     if (!store.settings.skipIntroOutro) return;
     final currentMs = intro
@@ -3341,10 +3276,8 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '片头时长',
           subtitle: store.settings.skipIntroOutro
               ? '每集开头自动跳过这么长'
-              : '需先开启「跳过片头片尾」',
-          value: store.settings.skipIntroOutro
-              ? _skipLabel(store.settings.introSkipMs)
-              : '未启用',
+              : '全局默认已关闭，开启后生效',
+          value: _skipLabel(store.settings.introSkipMs),
           enabled: store.settings.skipIntroOutro,
           onTap: store.settings.skipIntroOutro
               ? () => _editSkip(store, intro: true)
@@ -3357,35 +3290,21 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '片尾时长',
           subtitle: store.settings.skipIntroOutro
               ? '离结尾这么近就算看完，接着下一集'
-              : '需先开启「跳过片头片尾」',
-          value: store.settings.skipIntroOutro
-              ? _skipLabel(store.settings.outroSkipMs)
-              : '未启用',
+              : '全局默认已关闭，开启后生效',
+          value: _skipLabel(store.settings.outroSkipMs),
           enabled: store.settings.skipIntroOutro,
           onTap: store.settings.skipIntroOutro
               ? () => _editSkip(store, intro: false)
               : null,
         ),
-        // 「本剧单独设置」只提供批量清除，不展示具体剧目，已从设置页隐藏；
-        // 播放页的单剧覆盖面板与总开关禁止覆盖的逻辑保持不变。
-        _Row(
-          icon: CupertinoIcons.textformat,
-          color: LcbColors.sysTeal,
-          title: '集名与标题净化',
-          subtitle: '详情页集名、搜索结果标题，本机规则或 AI 整理',
-          value: store.settings.titleCleanEnabled ? '已开启' : '未开启',
-          onTap: () => _open('集名与标题净化'),
-        ),
-        _Row(
-          icon: CupertinoIcons.captions_bubble,
-          color: LcbColors.sysPink,
-          title: '字幕',
-          subtitle: '新开一集默认选哪一条、字多大',
-          value:
-              '${_subtitlePrefLabel(store.settings.subtitlePref)} · '
-              '${LcbSubtitleStyle.labelOf(store.settings.subtitleSize)}',
-          onTap: () => _open('字幕'),
-        ),
+        // 「本剧单独设置」不展示具体剧目，已从设置页隐藏；本剧覆盖在播放页
+        // 的「本剧片头片尾」面板里查看和修改，设置页这组只是全局默认值。
+        // 「集名与标题净化」入口已撤：能力并入 AI 大模型子页同名分组
+        // （配置了大模型就自动用 AI，未配置走本地规则），原版播放侧没有这个入口。
+        // 「字幕」子页（默认字幕/字号/AI 翻译/字幕网站/次字幕/两条记忆清除）
+        // 已按原版 IA 拆走：优先字幕与 AI 翻译配置本就有各自的入口（播放页
+        // 「优先字幕」行、AI 大模型子页），字号/次字幕只在播放器面板调，
+        // 字幕网站并入账号管理 > 字幕网站。原版没有播放 > 字幕这一栏。
         // 「自定义 mpv.conf」「硬解兼容模式」已搬进「内核设置」子页；
         // 「直播切换样式」「韩国版视频布局」在 1.1.9 明文里不存在且没有实现，
         // 连同不可用占位一起删除，不再把「本版没有」摊给用户。
@@ -3422,94 +3341,8 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) _toast('已清除：下次播放会再用直出硬解试一次');
   }
 
-  List<Widget> _subtitleRows(AppStore store) => [
-    const _GroupLabel('默认'),
-    _Group(
-      rows: [
-        _Row(
-          icon: CupertinoIcons.captions_bubble,
-          color: LcbColors.sysPink,
-          title: '默认字幕',
-          subtitle: '新开一集时先选这一种；播放页点过的那条永远优先',
-          value: _subtitlePrefLabel(store.settings.subtitlePref),
-          onTap: () => _pickSubtitlePref(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.textformat_size,
-          color: LcbColors.sysIndigo,
-          title: '字号',
-          subtitle: '字幕文字大小，改完立刻生效',
-          value:
-              '${LcbSubtitleStyle.labelOf(store.settings.subtitleSize)} '
-              '${store.settings.subtitleSize}',
-          onTap: () => _pickSubtitleSize(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.sparkles,
-          color: LcbColors.sysPurple,
-          title: 'AI 翻译',
-          subtitle: 'OpenAI 兼容接口；Key 只保存在本机，不进备份',
-          onTap: _showAiTranslationSettings,
-        ),
-        _Row(
-          icon: CupertinoIcons.globe,
-          color: LcbColors.sysPink,
-          title: '字幕网站',
-          subtitle: '配好搜索地址，播放时可以直接搜字幕挂到本集',
-          onTap: () => _open('字幕网站'),
-        ),
-        _Row(
-          icon: CupertinoIcons.rectangle_on_rectangle_angled,
-          color: LcbColors.sysTeal,
-          title: '次字幕',
-          subtitle: '显示在画面上方，和主字幕组成双语对照',
-          value: SecondarySubtitle.parse(
-            store.settings.secondarySubtitle,
-          ).label,
-          onTap: () => _pickSecondarySubtitle(store),
-        ),
-      ],
-    ),
-    const SizedBox(height: 23),
-    const _GroupLabel('每部剧的选择'),
-    _Group(
-      rows: [
-        _Row(
-          icon: CupertinoIcons.memories,
-          color: LcbColors.sysOrange,
-          title: '记住的轨道选择',
-          subtitle: store.trackPrefCount == 0
-              ? '在播放页换过画质、音轨或字幕的线路会记在这里'
-              : '这些线路下次打开还是你上次选的那几条',
-          value: store.trackPrefCount == 0 ? '无' : '${store.trackPrefCount} 条',
-          onTap: () => _clearTrackPrefs(store),
-        ),
-        _Row(
-          icon: CupertinoIcons.doc_text,
-          color: LcbColors.sysGreen,
-          title: '记着的外挂字幕',
-          subtitle: store.externalSubtitleCount == 0
-              ? '在播放页的轨道面板里选过本地字幕的集会记在这里'
-              : '这些集下次打开会自己挂上同一个文件',
-          value: store.externalSubtitleCount == 0
-              ? '无'
-              : '${store.externalSubtitleCount} 集',
-          onTap: () => _clearExternalSubtitles(store),
-        ),
-      ],
-    ),
-    const SizedBox(height: 23),
-    const _Note(
-      '「默认字幕」只在一条线路还没有你的选择时生效。在播放页右下角的轨道'
-      '面板里点过任何一条（包括「关闭」），那部剧就按你点的来，不会再被这里'
-      '的默认值改回去。次字幕是另一条轨，挑不到就只显示主字幕。',
-      topGap: 0,
-    ),
-  ];
-
   /// 1.1.9「弹幕源」子页：没有可用源时只给空态和添加入口，不摆一张内置
-  /// 假源；配置过以后才列「已配置」。未填凭据的内置弹弹play 对官方接口
-  /// 本来就发不出有效请求，所以这里按原版当作「还没有弹幕源」。
+  /// 假源；配置过以后直接列源卡片 + 说明，添加入口只在页头「+」。
   List<Widget> _danmakuSourceRows(AppStore store) {
     final configured = store.danmakuSources
         .where((s) => !s.isBuiltin || s.hasCredentials)
@@ -3518,44 +3351,172 @@ class _SettingsPageState extends State<SettingsPage> {
       return [_DanmakuSourceEmptyState(onAdd: _addDanmakuSource)];
     }
     return [
-      const _GroupLabel('已配置'),
       _Group(
         rows: [
           for (final s in configured)
             _Row(
-              icon: s.isBuiltin ? Icons.bolt : Icons.public,
-              color: s.isBuiltin ? LcbColors.sysOrange : LcbColors.sysBlue,
+              icon: Icons.chat,
+              color: LcbColors.sysBlue,
+              squareIcon: true,
               title: s.name,
-              subtitle: s.baseUrl,
-              value: !s.enabled ? '停用' : '已启用',
+              subtitle: _danmakuSpeedSubtitle(s),
+              subtitleMaxLines: 2,
+              minHeight: 84,
+              // 原版：点行进编辑，右侧开关直接启用/停用，长按删除（内置源删不掉）。
+              // 这里同时给出 onTap 与 onToggle，_Row 会让整行点击走 onTap、
+              // 只有点开关才切换，不会一点就误改启用状态。
               onTap: () => _editDanmakuSource(store, s),
+              toggle: true,
+              switchKey: Key('danmaku_source_switch_${s.id}'),
+              toggleValue: s.enabled,
+              onToggle: _danmakuSpeeding
+                  ? null
+                  : (v) => _setDanmakuSourceEnabled(store, s, v),
+              onLongPress: s.isBuiltin || _danmakuSpeeding
+                  ? null
+                  : () => _confirmDeleteDanmakuSource(store, s),
             ),
         ],
       ),
-      const SizedBox(height: 23),
-      _Group(
-        rows: [
-          _Row(
-            icon: CupertinoIcons.add,
-            color: LcbColors.sysGreen,
-            title: '添加弹幕源',
-            subtitle: '一个 dandanplay 兼容的服务地址',
-            onTap: _addDanmakuSource,
-          ),
-        ],
-      ),
-      const SizedBox(height: 23),
       const _Note(
-        '接口只用三个：`/api/v2/search/episodes` 按片名集数找、`/api/v2/match` '
-        '按文件名找、`/api/v2/comment/{id}` 取弹幕。所以任何实现了这三个接口的'
-        '自建服务都能填进来。',
-        topGap: 0,
+        '按从上到下的顺序依次匹配，匹配到即停止。长按可删除。右上角“测速”会用'
+        '《凡人修仙传》第 1 集模拟一次完整的弹幕获取（匹配 + 取整集弹幕），'
+        '按耗时从快到慢重新排序，失败的排到最后。',
       ),
     ];
   }
 
+  /// 弹幕源行第二行：没测过只显示地址（本机插件显示「本机插件 · 名称 版本」）；
+  /// 测过再跟一行「x.x 秒 · n 条弹幕」或测速失败，和原版一样保留第一行不顶掉。
+  String _danmakuSpeedSubtitle(DanmakuSource source) {
+    final version = source.pluginVersion.trim();
+    final label = source.isPlugin
+        ? '本机插件 · ${source.name}${version.isEmpty ? '' : ' $version'}'
+        : source.baseUrl;
+    if (_danmakuSpeeding && !_danmakuSpeedResults.containsKey(source.id)) {
+      return '$label\n测速中…';
+    }
+    final result = _danmakuSpeedResults[source.id];
+    if (result == null) return label;
+    if (!result.ok) return '$label\n测速失败';
+    final seconds = ((result.ms ?? 0) / 1000).toStringAsFixed(1);
+    return '$label\n$seconds 秒 · ${result.count} 条弹幕';
+  }
+
+  /// 行内开关：直接改这条源的 enabled，写回设置后清弹幕缓存。
+  Future<void> _setDanmakuSourceEnabled(
+    AppStore store,
+    DanmakuSource source,
+    bool enabled,
+  ) async {
+    await store.saveDanmakuSource(source.copyWith(enabled: enabled));
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// 原版「测速」：用《凡人修仙传》第 1 集跑一遍匹配 + 取整集弹幕，按耗时
+  /// 从快到慢重排源，失败的排最后。
+  Future<void> _runDanmakuSpeedTest() async {
+    if (_danmakuSpeeding) return;
+    final store = StoreScope.of(context);
+    final configured = store.danmakuSources
+        .where((s) => !s.isBuiltin || s.hasCredentials)
+        .toList();
+    if (configured.isEmpty) {
+      _toast('还没有可测速的弹幕源');
+      return;
+    }
+    setState(() {
+      _danmakuSpeeding = true;
+      _danmakuSpeedResults.clear();
+    });
+    store.danmaku.clearCache();
+    final results = <String, _DanmakuSpeedResult>{};
+    await Future.wait([
+      for (final source in configured)
+        () async {
+          final sw = Stopwatch()..start();
+          try {
+            if (source.isPlugin) {
+              final outcome = await store.danmaku.load(
+                title: '凡人修仙传',
+                episode: '第 1 集',
+                sources: [source.copyWith(enabled: true)],
+              );
+              if (!outcome.hasContent) {
+                throw DanmakuException(
+                  outcome.message.isEmpty ? '没有取到弹幕' : outcome.message,
+                );
+              }
+              sw.stop();
+              results[source.id] = _DanmakuSpeedResult(
+                ms: sw.elapsedMilliseconds,
+                count: outcome.episode!.count,
+              );
+              return;
+            }
+            final api = DanmakuApi(source, timeout: danmakuTimeoutFor(source));
+            try {
+              final matches = await api.searchEpisodes('凡人修仙传', '1');
+              if (matches.isEmpty) {
+                throw const DanmakuException('没有搜到《凡人修仙传》第 1 集');
+              }
+              final comments = await api.comments(matches.first.episodeId);
+              sw.stop();
+              results[source.id] = _DanmakuSpeedResult(
+                ms: sw.elapsedMilliseconds,
+                count: comments.length,
+              );
+            } finally {
+              api.close();
+            }
+          } catch (e) {
+            sw.stop();
+            results[source.id] = _DanmakuSpeedResult(
+              ms: sw.elapsedMilliseconds,
+              error: '$e',
+            );
+          }
+        }(),
+    ]);
+    if (!mounted) return;
+    final sorted = [...configured]..sort((a, b) {
+      final ra = results[a.id];
+      final rb = results[b.id];
+      final oa = (ra != null && ra.ok) ? (ra.ms ?? 1 << 29) : 1 << 30;
+      final ob = (rb != null && rb.ok) ? (rb.ms ?? 1 << 29) : 1 << 30;
+      return oa.compareTo(ob);
+    });
+    await store.reorderDanmakuSources(sorted);
+    if (!mounted) return;
+    final ok = results.values.where((r) => r.ok).length;
+    setState(() {
+      _danmakuSpeeding = false;
+      _danmakuSpeedResults.addAll(results);
+    });
+    _toast('测速完成，已按速度排序（$ok 个可用）');
+  }
+
+  Future<void> _confirmDeleteDanmakuSource(
+    AppStore store,
+    DanmakuSource source,
+  ) async {
+    final confirmed = await showLcbConfirmDialog(
+      context: context,
+      title: '删除弹幕源？',
+      message: '将从列表里删掉「${source.name}」，播放时不再向它匹配弹幕。',
+      confirmLabel: '删除',
+    );
+    if (confirmed != true || !mounted) return;
+    await store.removeDanmakuSource(source.id);
+    if (!mounted) return;
+    setState(() => _danmakuSpeedResults.remove(source.id));
+    _toast('已删除「${source.name}」');
+  }
+
   /// 空态按钮与页头「+」共用：先按原版三选一，再进对应的表单弹框。
   Future<void> _addDanmakuSource() async {
+    final store = StoreScope.of(context);
     final picked = await showLcbChoiceDialog<String>(
       context: context,
       title: '添加弹幕源',
@@ -3571,26 +3532,90 @@ class _SettingsPageState extends State<SettingsPage> {
     if (picked == 'logvar') {
       final source = await showLogVarSourceDialog(context: context);
       if (source == null || !mounted) return;
-      await StoreScope.of(context).saveDanmakuSource(source);
+      await store.saveDanmakuSource(source);
       _toast('已保存「${source.name}」');
       return;
     }
     if (picked == 'dandan') {
       final source = await showDandanSourceDialog(context: context);
       if (source == null || !mounted) return;
-      await StoreScope.of(context).saveDanmakuSource(source);
+      await store.saveDanmakuSource(source);
       _toast('已保存弹弹play 的设置');
       return;
     }
-    final action = await showDanmakuPluginDialog(context: context);
-    if (action == null || !mounted) return;
-    _toast(
-      action == DanmakuPluginAction.download ? '本机弹幕插件下载尚未接入' : '从文件导入弹幕插件尚未接入',
+    final request = await showDanmakuPluginDialog(context: context);
+    if (request == null || !mounted) return;
+    if (request.action == DanmakuPluginAction.download) {
+      await _installDanmakuPlugin(store, url: request.url);
+    } else {
+      await _installDanmakuPluginFromFile(store);
+    }
+  }
+
+  /// 本机弹幕插件：下载地址安装，或从本地 `.js` 文件导入。
+  Future<void> _installDanmakuPlugin(
+    AppStore store, {
+    String url = '',
+    String filePath = '',
+  }) async {
+    final runtime = store.widgets;
+    if (runtime == null) {
+      _toast('当前环境没有组件运行环境，本机弹幕插件不可用');
+      return;
+    }
+    _toast(url.isNotEmpty ? '正在下载弹幕插件…' : '正在导入弹幕插件…');
+    try {
+      final source = url.isNotEmpty
+          ? await installDanmakuPluginFromUrl(runtime, url)
+          : await installDanmakuPluginFromFile(runtime, filePath);
+      if (!mounted) return;
+      await store.saveDanmakuSource(source);
+      if (!mounted) return;
+      setState(() {});
+      _toast('已启用「${source.name}」');
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      await _showDanmakuPluginFailed(error.message);
+    } on Object catch (error) {
+      if (!mounted) return;
+      await _showDanmakuPluginFailed('安装弹幕插件失败：$error');
+    }
+  }
+
+  /// 安装失败必须让用户看见：下载可能要等十几秒，只靠一闪而过的 toast
+  /// 会被当成「点了没反应」，回列表也看不到新源。
+  Future<void> _showDanmakuPluginFailed(String message) => showLcbNoticeDialog(
+    context: context,
+    title: '弹幕插件安装失败',
+    message:
+        '$message\n\n可以换一个能打开的地址，或先用浏览器下载好 .js 文件，再点「从文件导入」。',
+  );
+
+  Future<void> _installDanmakuPluginFromFile(AppStore store) async {
+    final file = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'JS 弹幕插件', extensions: ['js']),
+      ],
     );
+    if (file == null || !mounted) return;
+    await _installDanmakuPlugin(store, filePath: file.path);
   }
 
   /// 编辑已配置的源：官方域名走凭证表单，自建地址走 LogVar 地址表单。
   Future<void> _editDanmakuSource(AppStore store, DanmakuSource source) async {
+    if (source.isPlugin) {
+      final request = await showDanmakuPluginDialog(
+        context: context,
+        initialUrl: source.baseUrl.startsWith('http') ? source.baseUrl : '',
+      );
+      if (request == null || !mounted) return;
+      if (request.action == DanmakuPluginAction.download) {
+        await _installDanmakuPlugin(store, url: request.url);
+      } else {
+        await _installDanmakuPluginFromFile(store);
+      }
+      return;
+    }
     final isOfficial = source.baseUrl == DanmakuSource.officialBase;
     final updated = isOfficial
         ? await showDandanSourceDialog(context: context, source: source)
@@ -3598,102 +3623,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (updated == null || !mounted) return;
     await store.saveDanmakuSource(updated);
     _toast('已保存「${updated.name}」');
-  }
-
-  /// 选项上那一行字直接用 [SubtitlePref.label]——它和原版逐字一致，别在这里
-  /// 另起一套叫法，两处一起看会对不上。
-  String _subtitlePrefLabel(String raw) => SubtitlePref.parse(raw).short;
-
-  Future<void> _pickSubtitlePref(AppStore store) async {
-    final picked = await _choose<SubtitlePref>('默认字幕', [
-      for (final p in SubtitlePref.values)
-        (value: p, label: p.label, hint: p.hint),
-    ], isCurrent: (v) => v == SubtitlePref.parse(store.settings.subtitlePref));
-    if (picked == null) return;
-    await store.updateSettings(
-      store.settings.copyWith(subtitlePref: picked.slug),
-    );
-    if (!mounted) return;
-    _toast('默认字幕：${_subtitlePrefLabel(picked.slug)}');
-  }
-
-  /// 次字幕：和主字幕组成双语对照，显示在画面上方。
-  Future<void> _pickSecondarySubtitle(AppStore store) async {
-    final picked = await _choose<SecondarySubtitle>(
-      '次字幕',
-      [
-        for (final s in SecondarySubtitle.values)
-          (
-            value: s,
-            label: s.label,
-            hint: s == SecondarySubtitle.off ? null : '显示在画面上方',
-          ),
-      ],
-      isCurrent: (v) =>
-          v == SecondarySubtitle.parse(store.settings.secondarySubtitle),
-    );
-    if (picked == null) return;
-    await store.updateSettings(
-      store.settings.copyWith(secondarySubtitle: picked.slug),
-    );
-    if (!mounted) return;
-    _toast('次字幕：${picked.label}');
-  }
-
-  Future<void> _pickSubtitleSize(AppStore store) async {
-    final picked = await _choose<int>('字幕字号', [
-      for (final e in LcbSubtitleStyle.presets.entries)
-        (value: e.key, label: e.value, hint: '${e.key} 像素'),
-    ], isCurrent: (v) => v == store.settings.subtitleSize);
-    if (picked == null) return;
-    await store.updateSettings(store.settings.copyWith(subtitleSize: picked));
-    if (!mounted) return;
-    _toast('字幕字号：${LcbSubtitleStyle.labelOf(picked)}（$picked）');
-  }
-
-  /// 清掉「这一集挂过哪个字幕文件」的记忆。文件本身不删——那是用户的文件。
-  Future<void> _clearExternalSubtitles(AppStore store) async {
-    final has = store.settings.externalSubtitles;
-    if (has.isEmpty) {
-      _toast('还没有哪一集记过外挂字幕');
-      return;
-    }
-    final live = store.externalSubtitleCount;
-    final confirmed = await showLcbConfirmDialog(
-      context: context,
-      title: '清除外挂字幕记录？',
-      message:
-          '共 ${has.length} 集（其中 $live 集的文件还在）。清除后这些集下次打开'
-          '不会再自动挂字幕，磁盘上的字幕文件不会被删除。',
-      confirmLabel: '清除',
-      danger: false,
-    );
-    if (confirmed != true || !mounted) return;
-    await store.clearExternalSubtitles();
-    if (!mounted) return;
-    _toast('已清除外挂字幕记录');
-  }
-
-  /// 清掉所有「这条线路上次选了哪条轨」的记忆，各线路回到播放器默认。
-  /// 先确认：换过十条线路的人不该被一次误点清空。
-  Future<void> _clearTrackPrefs(AppStore store) async {
-    final count = store.trackPrefCount;
-    if (count == 0) {
-      _toast('还没有哪条线路记过轨道选择');
-      return;
-    }
-    final confirmed = await showLcbConfirmDialog(
-      context: context,
-      title: '清除轨道选择？',
-      message:
-          '共 $count 条线路。清除后下次打开这些线路，画质、音轨、字幕都回到'
-          '播放器自己的默认。',
-      confirmLabel: '清除',
-    );
-    if (confirmed != true) return;
-    await store.clearTrackPrefs();
-    if (!mounted) return;
-    _toast('已清除 $count 条线路的轨道选择');
   }
 
   /// 单选弹窗：统一走 1.1.9 白色选择框，避免每处临时拼 AlertDialog 后反复返工。
@@ -4322,7 +4251,7 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
     case 'diagnose':
       return (
         label: 'AI 诊断',
-        icon: Icons.medical_information,
+        icon: Icons.smart_toy,
         color: LcbColors.sysTeal,
       );
     case 'rate':
@@ -4333,6 +4262,12 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
         icon: Icons.closed_caption,
         color: LcbColors.sysIndigo,
       );
+    case 'danmaku':
+      return (
+        label: '弹幕',
+        icon: Icons.chat_bubble_outline,
+        color: LcbColors.sysPurple,
+      );
     case 'aspect':
       return (label: '比例', icon: Icons.aspect_ratio, color: LcbColors.sysTeal);
     case 'picture':
@@ -4342,7 +4277,11 @@ _PlayerButtonVisual _playerButtonVisual(String id) {
     case 'cast':
       return (label: '投屏', icon: Icons.cast, color: LcbColors.sysIndigo);
     case 'episodes':
-      return (label: '选集', icon: Icons.list_alt, color: LcbColors.sysPurple);
+      return (
+        label: '选集',
+        icon: Icons.format_list_bulleted,
+        color: LcbColors.sysPurple,
+      );
     case 'mini':
       return (
         label: '画中画',
@@ -4882,6 +4821,7 @@ class _Row extends StatefulWidget {
     required this.title,
     this.subtitle,
     this.subtitleMaxLines = 1,
+    this.minHeight,
     this.value,
     this.valueListenable,
     this.valueResolver,
@@ -4891,6 +4831,7 @@ class _Row extends StatefulWidget {
     this.toggle,
     this.toggleValue,
     this.onToggle,
+    this.switchKey,
     this.enabled = true,
     this.onTap,
     this.onLongPress,
@@ -4908,6 +4849,12 @@ class _Row extends StatefulWidget {
   /// few lines before ellipsis; everything else keeps the original single-line
   /// layout. Values other than 1 also let the row grow past its fixed height.
   final int? subtitleMaxLines;
+
+  /// Minimum height for rows whose subtitle can wrap ([subtitleMaxLines] != 1).
+  /// Defaults to the original row height; the danmaku source page passes a
+  /// taller value because its card (address + speed result) reads too cramped
+  /// at the standard height.
+  final double? minHeight;
   final String? value;
 
   /// Optional live value: when [valueListenable] fires, the trailing text is
@@ -4925,7 +4872,9 @@ class _Row extends StatefulWidget {
   /// 可交互的尾部控件（真拖拽手柄），与 [trailingIcon]/chevron 互斥。
   final Widget? trailingWidget;
 
-  /// Non-null renders a switch instead of the chevron.
+  /// Non-null renders a switch instead of the chevron. Defaults to toggling on
+  /// a whole-row tap; when [onTap] is also given, the row tap goes to [onTap]
+  /// and only the switch itself flips the value.
   final bool? toggle;
 
   /// When non-null the switch is controlled: it shows this value and flips it
@@ -4934,6 +4883,10 @@ class _Row extends StatefulWidget {
 
   /// Callback for a controlled switch, receives the new (flipped) value.
   final ValueChanged<bool>? onToggle;
+
+  /// Optional key on the trailing switch; lets tests (and semantics tooling)
+  /// target the switch separately from the row when both are interactive.
+  final Key? switchKey;
 
   /// 依赖项未满足时禁用交互（不响应点击/长按），禁用样式只画在开关上，
   /// 行内文字和图标保持正常；开关值由调用方固定为关。
@@ -5004,7 +4957,9 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
   }
 
   void _handleTap() {
-    if (widget.toggle != null) {
+    // 既有开关行整行点击就是切换；同时提供 onTap 的行（弹幕源：点行进编辑）
+    // 则把切换收窄到右侧开关上，整行点击走 onTap。
+    if (widget.toggle != null && widget.onTap == null) {
       widget.onToggle?.call(!_isOn);
     } else {
       widget.onTap?.call();
@@ -5036,7 +4991,10 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
                 : null,
             constraints: widget.subtitleMaxLines == 1
                 ? null
-                : const BoxConstraints(minHeight: LcbMetrics.settingsRowHeight),
+                : BoxConstraints(
+                    minHeight:
+                        widget.minHeight ?? LcbMetrics.settingsRowHeight,
+                  ),
             padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16),
             decoration: BoxDecoration(
               color: _rowFill(),
@@ -5146,8 +5104,25 @@ class _RowState extends State<_Row> with SingleTickerProviderStateMixin {
               ],
               if (widget.toggle != null)
                 Padding(
+                  key: widget.switchKey,
                   padding: const EdgeInsets.only(left: 12),
-                  child: _Switch(value: _isOn, enabled: widget.enabled),
+                  child: widget.onTap == null
+                      ? _Switch(value: _isOn, enabled: widget.enabled)
+                      // 整行点击已有别的用途（弹幕源点行进编辑），开关得自己
+                      // 接点击才能切换，否则一碰整行就跳去编辑了。
+                      : GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.enabled && widget.onToggle != null
+                              ? () => widget.onToggle!(!_isOn)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 6,
+                            ),
+                            child: _Switch(value: _isOn, enabled: widget.enabled),
+                          ),
+                        ),
                 ),
               // 可交互的尾部控件（真拖拽手柄），与 chevron 互斥。
               if (widget.trailingWidget != null)
@@ -5306,6 +5281,17 @@ String _formatRate(double rate) {
 /// know their show's intro is "about a minute and a half", and a slider would
 /// make an exact 90 hard to hit.
 /// 1.1.9「弹幕源」空态：图标 + 一句话 + 添加按钮，没有假的内置源列表。
+/// 一次弹幕源测速的结果：成功记耗时与弹幕条数，失败留原因。
+class _DanmakuSpeedResult {
+  const _DanmakuSpeedResult({this.ms, this.count, this.error});
+
+  final int? ms;
+  final int? count;
+  final String? error;
+
+  bool get ok => error == null && count != null;
+}
+
 class _DanmakuSourceEmptyState extends StatelessWidget {
   const _DanmakuSourceEmptyState({required this.onAdd});
 
@@ -6971,130 +6957,6 @@ class _WidgetAddressDialogState extends State<_WidgetAddressDialog> {
             key: widgetAddressDialogConfirmKey,
             label: '安装',
             onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 1.1.9「外观 → 语言」专用弹框。尺寸、圆角和分隔线缩进按原版截图取样：
-/// 白色外壳 560 宽、浅灰分组列表 526 宽、七行各 50 高，选中勾用原版的淡紫。
-const aiTranslationDialogShellKey = Key('ai_translation_dialog_shell');
-const aiTranslationDialogCloseKey = Key('ai_translation_dialog_close');
-const aiTranslationDialogConfirmKey = Key('ai_translation_dialog_confirm');
-
-class _AiTranslationDialog extends StatefulWidget {
-  const _AiTranslationDialog({required this.store});
-
-  final AppStore store;
-
-  @override
-  State<_AiTranslationDialog> createState() => _AiTranslationDialogState();
-}
-
-class _AiTranslationDialogState extends State<_AiTranslationDialog> {
-  late final _base = TextEditingController(
-    text: widget.store.settings.aiBaseUrl,
-  );
-  late final _model = TextEditingController(
-    text: widget.store.settings.aiModel,
-  );
-  late final _key = TextEditingController(text: widget.store.settings.aiApiKey);
-  late final _lang = TextEditingController(
-    text: widget.store.settings.aiTargetLang,
-  );
-
-  @override
-  void dispose() {
-    _base.dispose();
-    _model.dispose();
-    _key.dispose();
-    _lang.dispose();
-    super.dispose();
-  }
-
-  Widget _field({
-    required String label,
-    String? hint,
-    required TextEditingController controller,
-    bool obscure = false,
-  }) => Container(
-    height: 49,
-    alignment: Alignment.centerLeft,
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    decoration: BoxDecoration(
-      color: LcbColors.dialogField,
-      borderRadius: BorderRadius.circular(LcbRadius.field),
-    ),
-    child: TextField(
-      controller: controller,
-      obscureText: obscure,
-      maxLines: 1,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        labelStyle: TextStyle(
-          fontSize: LcbType.title,
-          color: LcbColors.dialogQuiet,
-        ),
-        border: InputBorder.none,
-        isDense: true,
-        contentPadding: EdgeInsets.zero,
-      ),
-      style: TextStyle(fontSize: LcbType.title, color: LcbColors.dialogTitle),
-    ),
-  );
-
-  void _save() {
-    widget.store.updateSettings(
-      widget.store.settings.copyWith(
-        aiBaseUrl: _base.text.trim(),
-        aiModel: _model.text.trim(),
-        aiApiKey: _key.text.trim(),
-        aiTargetLang: _lang.text.trim().isEmpty ? '简体中文' : _lang.text.trim(),
-      ),
-    );
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LcbDialogShell(
-      shellKey: aiTranslationDialogShellKey,
-      closeKey: aiTranslationDialogCloseKey,
-      title: 'AI 翻译字幕',
-      bottomPadding: 20,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: LcbDialogShell.titleGap),
-          _field(
-            label: '接口地址',
-            hint: 'https://api.openai.com/v1',
-            controller: _base,
-          ),
-          const SizedBox(height: 10),
-          _field(label: '模型', controller: _model),
-          const SizedBox(height: 10),
-          _field(label: 'API Key（本机保存，翻译需填写）', controller: _key, obscure: true),
-          const SizedBox(height: 10),
-          _field(label: '翻译成', controller: _lang),
-          const SizedBox(height: 14),
-          Text(
-            'Key 只保存在本机，不进备份。内核自己画字幕时拿不到文字，AI 翻译要换成 MPV 或 Exo；本客户端用的就是 MPV。'
-            '图形字幕（PGS、VobSub）是图片，没有文字可翻。内封字幕要等句子出现才翻，会晚一两秒；字幕文字会发给你配置的大模型服务。',
-            style: TextStyle(
-              fontSize: LcbType.label,
-              color: LcbColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 22),
-          LcbDialogButton(
-            key: aiTranslationDialogConfirmKey,
-            label: '保存',
-            onPressed: _save,
           ),
         ],
       ),

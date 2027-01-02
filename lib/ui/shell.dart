@@ -2094,11 +2094,10 @@ class _ShellState extends State<Shell> {
             episodeIndex: player.episodeIndex,
             openEpisodePanel: player.openEpisodePanel,
             resume: player.resume,
-            // 全局值 + 本剧覆盖分两份交进去：播放页自己合并，面板才能说清
-            // 「这 90 秒是你给本剧设的，还是设置页那个默认值」。
+            // 全局默认 + 本剧覆盖分两份交进去：播放页自己合并，面板才能显示
+            // 每个字段当前的最终生效值。全局默认由 skipRule 决定，本剧覆盖照旧叠上去。
             skipGlobal: _store.skipRule,
             skipOverride: _store.skipOverrideFor(player.title),
-            skipEnabled: _store.settings.skipIntroOutro,
             onSkip: (o) => _store.setSkipOverride(player.title, o),
             awake: _awake,
             lines: player.lines,
@@ -2114,9 +2113,17 @@ class _ShellState extends State<Shell> {
             verticalEpisodeSwitch: _store.settings.verticalEpisodeSwitch,
             twoFingerEpisodeSwitch: _store.settings.twoFingerEpisodeSwitch,
             aspectFit: _store.aspectFit,
+            playerOrientation: _store.playerOrientation.slug,
             pictureAdjust: _store.pictureAdjust,
+            picturePresets: _store.picturePresets,
+            anime4k: _store.anime4kEnabled,
+            letterboxBlur: _store.letterboxBlur,
             onAspectFit: _store.saveAspectFit,
+            onPlayerOrientation: _store.savePlayerOrientation,
             onPictureAdjust: _store.savePictureAdjust,
+            onPicturePresetsChanged: _store.savePicturePresets,
+            onAnime4kChanged: _store.saveAnime4kEnabled,
+            onLetterboxBlurChanged: _store.saveLetterboxBlur,
             infoFields: _store.playerInfoFields,
             miniProgress: _store.miniProgress,
             infoPositions: _store.settings.infoPositions,
@@ -2127,16 +2134,34 @@ class _ShellState extends State<Shell> {
             subtitlePref: SubtitlePref.parse(_store.settings.subtitlePref),
             subtitlePriority: _store.settings.subtitlePriority,
             subtitleSize: _store.settings.subtitleSize,
+            subtitleStyle: _store.settings.subtitleStyle,
             secondarySubtitle: SecondarySubtitle.parse(
               _store.settings.secondarySubtitle,
             ),
             initialSubtitleFile: _store.externalSubtitleFor(player.subtitleKey),
             onSubtitleFile: (path) =>
                 _store.saveExternalSubtitle(player.subtitleKey, path),
+            onOpenSubtitleSites: () {
+              _closePlayer();
+              // 「字幕网站」已并入账号管理（自定义搜索源 + 凭据同页）。
+              _select(LcbPage.settings, settingsSub: '账号字幕网站');
+            },
             danmakuSources: _store.danmakuSources,
             danmakuEnabled: _store.settings.danmakuEnabled,
             onDanmakuChanged: (value) => _store.updateSettings(
               _store.settings.copyWith(danmakuEnabled: value),
+            ),
+            danmakuAutoMatch: _store.settings.danmakuAutoMatch,
+            onDanmakuAutoMatchChanged: (value) => _store.updateSettings(
+              _store.settings.copyWith(danmakuAutoMatch: value),
+            ),
+            danmakuPreferBuiltin: _store.settings.danmakuPreferBuiltin,
+            onDanmakuPreferBuiltinChanged: (value) => _store.updateSettings(
+              _store.settings.copyWith(danmakuPreferBuiltin: value),
+            ),
+            danmakuStyle: _store.settings.danmakuStyle,
+            onDanmakuStyleChanged: (style) => _store.updateSettings(
+              _store.settings.copyWith(danmakuStyle: style),
             ),
             danmakuBlockTop: _store.settings.danmakuBlockTop,
             danmakuBlockBottom: _store.settings.danmakuBlockBottom,
@@ -2160,12 +2185,6 @@ class _ShellState extends State<Shell> {
             ),
             autoSwitchSource: _store.settings.autoSwitchSource,
             onAutoSwitchLine: (carry) => _autoSwitchLine(player, carry),
-            onIntroEnd: (position) => _store.updateSettings(
-              _store.settings.copyWith(introSkipMs: position.inMilliseconds),
-            ),
-            onOutroLength: (remaining) => _store.updateSettings(
-              _store.settings.copyWith(outroSkipMs: remaining.inMilliseconds),
-            ),
             aiConfig: AiTranslationConfig(
               baseUrl: _store.settings.aiBaseUrl,
               model: _store.settings.aiModel,

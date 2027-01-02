@@ -79,6 +79,93 @@ void main() {
     });
   });
 
+  group('TitleCleaner.cleanSearch', () {
+    test('扫码/更新至标题整理成片名 + 更新状态', () {
+      final r = TitleCleaner.cleanSearch('扫码【更新至第111集】某示例剧');
+      expect(r.title, '某示例剧');
+      expect(r.note, '更新至第111集');
+    });
+
+    test('全集团提取为状态，推广词与标签被剔除', () {
+      final r = TitleCleaner.cleanSearch('某示例剧 全40集 夸克 1080P 蓝光');
+      expect(r.title, '某示例剧');
+      expect(r.note, '全40集');
+    });
+
+    test('去掉汉字间插入的符号', () {
+      final r = TitleCleaner.cleanSearch('生%活*大 爆*炸 更新至12集');
+      expect(r.title, '生活大爆炸');
+      expect(r.note, '更新至第12集');
+    });
+
+    test('季号保留在片名里，集号被去掉', () {
+      final r = TitleCleaner.cleanSearch('某示例剧 第2季 第12集 中字');
+      expect(r.title, '某示例剧 第2季');
+      expect(r.note, isEmpty);
+    });
+
+    test('年份、链接、扩展名与括号被去掉', () {
+      final r = TitleCleaner.cleanSearch(
+        '某示例剧 (2025) https://example.com/demo.mp4 完结',
+      );
+      expect(r.title, '某示例剧');
+      expect(r.note, isEmpty);
+    });
+
+    test('没有状态信息时 note 为空', () {
+      final r = TitleCleaner.cleanSearch('某示例电影 1080P 中字');
+      expect(r.title, '某示例电影');
+      expect(r.note, isEmpty);
+    });
+
+    test('全部清洗后为空时保留原标题', () {
+      final r = TitleCleaner.cleanSearch('更新至12集');
+      expect(r.title, '更新至12集');
+      expect(r.note, '更新至第12集');
+    });
+  });
+
+  group('TitleCleaner.cleanEpisode 网盘文件名', () {
+    const raw =
+        'Liao.Zhai.2026.S01E01.2160p.WEB-DL.60fps.H.265.HDR.Vivid.AV3A5.1.4 [2.02GB]';
+
+    test('网盘文件名只留季集号，按开关附上大小（不再重复剧名）', () {
+      expect(
+        TitleCleaner.cleanEpisode(raw, index: 0, keepSize: true),
+        'S01E01 [2.02GB]',
+      );
+      expect(
+        TitleCleaner.cleanEpisode(raw, index: 0),
+        'S01E01',
+      );
+    });
+
+    test('只要集数时不带标题与大小', () {
+      expect(
+        TitleCleaner.cleanEpisode(
+          raw,
+          index: 0,
+          onlyEpisodeNumber: true,
+          keepSize: true,
+        ),
+        '第1集',
+      );
+    });
+
+    test('普通中文集名保持原样', () {
+      expect(
+        TitleCleaner.cleanEpisode('第2集', index: 1, keepSize: true),
+        '第2集',
+      );
+    });
+
+    test('extractSize 取出并规范体积写法', () {
+      expect(TitleCleaner.extractSize(raw), '2.02GB');
+      expect(TitleCleaner.extractSize('[1.83 gb] 某剧'), '1.83GB');
+      expect(TitleCleaner.extractSize('第1集'), isNull);
+    });
+  });
+
   group('TitleCleaner.cleanTitle', () {
     test('搜索结果标题去掉码率标签', () {
       expect(

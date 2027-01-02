@@ -46,6 +46,11 @@ Widget _barGap(double width) {
   );
 }
 
+/// 底栏按钮的鼠标悬浮提示：图标模式下只剩图标，靠这层文字说明它是干什么的。
+/// 行为与顶栏 `_TopIcon` 的 Tooltip 保持一致。
+Widget _barTooltip(String message, Widget child) =>
+    Tooltip(message: message, child: child);
+
 /// 底栏统一间距：桌面 8、手机紧凑 4。左播放控制组、右侧功能键与音量控件
 /// 两侧都用同一个值，不再按位置各写各的（原先混用 2、4、6、10、14）。
 double _barSpacing(bool phone) => phone ? 4 : 8;
@@ -57,7 +62,7 @@ const String _moreLabel = '更多';
 ///
 /// * 一根细进度条在上，紫色已播 + 白色滑块；
 /// * 下一行左边是 `01:41 / 48:25` 加 上一集 / 快退10 / 播放暂停 / 快进10 / 下一集；
-/// * 右边是一排操作按钮：倍速 / 字幕 / 比例 / 画面 / 信息 / 投屏 / 选集 /
+/// * 右边是一排操作按钮：倍速 / 字幕 / 弹幕 / 比例 / 画面 / 信息 / 投屏 / 选集 /
 ///   画中画 / 截图 / 音量 / 全屏，按「播放页按钮样式」显示文字或图标；顺序、
 ///   显隐与音量位置都由「播放页按钮布局」决定（截图默认收在不显示里）。
 ///   位置不够时放不下的收进末尾「更多」菜单，不再横向滚动裁出半截按钮。
@@ -66,8 +71,8 @@ const String _moreLabel = '更多';
 /// 其他功能键一致。
 ///
 /// 原版没有「轨道」按钮，也没有片头胶囊；轨道并进了选集抽屉，片头只在右键进度条里。
-/// 弹幕开关也已从底栏拿掉：横屏时长显示到 `01:31:00` 这种带时分秒的长串后，
-/// 多一个按钮就会把右侧按钮挤出可视区；弹幕仍由设置页配置、播放页渲染。
+/// 「弹幕」是打开弹幕面板的入口（显示弹幕 / 选择弹幕 / 样式都在面板里），
+/// 高亮跟当前是否开着弹幕走；放不下时会被收进「更多」，不会挤掉别的按钮。
 /// 缓冲转圈同样不画：media_kit 的 buffering 事件在部分源上播放全程都报 true，
 /// 一圈转个不停还把右侧按钮栏里的字幕键挤出可视区。播放/暂停键与进度条已经
 /// 是足够的播放态反馈，诊断面板仍会记录原始 buffering 值。不要再加回来。
@@ -346,8 +351,11 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-prev'),
                                   icon: Icons.skip_previous,
+                                  label: '上一集',
+                                  tooltip: '上一集',
                                   onTap: onPrev,
                                   compact: phone,
+                                  iconMode: iconMode,
                                 ),
                                 _barGap(gap),
                               ],
@@ -355,24 +363,33 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-back-10'),
                                   icon: Icons.replay_10,
+                                  label: '快退',
+                                  tooltip: '快退 10 秒',
                                   onTap: onBack10,
                                   compact: phone,
+                                  iconMode: iconMode,
                                 ),
                                 _barGap(gap),
                               ],
                               _RoundButton(
                                 key: const ValueKey('player-play-pause'),
                                 icon: playing ? Icons.pause : Icons.play_arrow,
+                                label: playing ? '暂停' : '播放',
+                                tooltip: playing ? '暂停' : '播放',
                                 onTap: onTogglePlay,
                                 compact: phone,
+                                iconMode: iconMode,
                               ),
                               if (!live) ...[
                                 _barGap(gap),
                                 _RoundButton(
                                   key: const ValueKey('player-forward-10'),
                                   icon: Icons.forward_10,
+                                  label: '快进',
+                                  tooltip: '快进 10 秒',
                                   onTap: onForward10,
                                   compact: phone,
+                                  iconMode: iconMode,
                                 ),
                               ],
                               if (onNext != null) ...[
@@ -380,8 +397,11 @@ class PlayerBar extends StatelessWidget {
                                 _RoundButton(
                                   key: const ValueKey('player-next'),
                                   icon: Icons.skip_next,
+                                  label: '下一集',
+                                  tooltip: '下一集',
                                   onTap: onNext,
                                   compact: phone,
+                                  iconMode: iconMode,
                                 ),
                               ],
                             ],
@@ -416,6 +436,11 @@ class PlayerBar extends StatelessWidget {
         ];
         final moreWidth = _faceWidth(context, _moreLabel, active: false);
         final available = constraints.maxWidth;
+        // 文字模式下播放控制组变宽，极窄屏可能连末尾「更多」都放不下；
+        // 此时干脆收起右栏，宁可不画也不能让 Row 溢出。
+        if (available + 0.01 < 30) return const SizedBox.shrink();
+        final compactMore = available + 0.01 < moreWidth;
+        final reservedMore = compactMore ? 30.0 : moreWidth;
         var total = 0.0;
         for (var i = 0; i < widths.length; i++) {
           total += widths[i] + (i > 0 ? gap : 0);
@@ -440,7 +465,7 @@ class PlayerBar extends StatelessWidget {
         var shown = 0.0;
         for (var i = 0; i < entries.length; i++) {
           final candidate = shown + (visible > 0 ? gap : 0) + widths[i];
-          if (candidate + gap + moreWidth > available + 0.01) break;
+          if (candidate + gap + reservedMore > available + 0.01) break;
           visible = i + 1;
           shown = candidate;
         }
@@ -456,7 +481,7 @@ class PlayerBar extends StatelessWidget {
               if (visible > 0) _barGap(gap),
               _MoreButton(
                 key: const ValueKey('player-more'),
-                iconMode: iconMode,
+                iconMode: compactMore ? true : iconMode,
                 overflow: entries.sublist(visible),
                 volume: volume,
                 onVolumeChanged: onVolumeChanged,
@@ -501,6 +526,14 @@ class PlayerBar extends StatelessWidget {
           icon: Icons.closed_caption,
           active: subtitleOpen,
           onTap: onSubtitle,
+        );
+      case 'danmaku':
+        return _BarEntry(
+          id: id,
+          label: danmakuAsking ? '弹幕…' : '弹幕',
+          icon: Icons.chat_bubble_outline,
+          active: danmakuOn,
+          onTap: onDanmaku,
         );
       case 'aspect':
         if (phone) return null;
@@ -593,6 +626,7 @@ class PlayerBar extends StatelessWidget {
         icon: entry.icon,
         volume: volume,
         onChanged: onVolumeChanged,
+        iconMode: iconMode,
       );
     }
     if (entry.isRate) {
@@ -617,9 +651,11 @@ class PlayerBar extends StatelessWidget {
   }
 
   double _entryWidth(BuildContext context, _BarEntry entry) {
-    // 音量键收成一个 30×30 的图标键（点击才弹出滑杆），占位与图标模式普通键
-    // 一致，不再有比别的按钮宽出一截的常驻滑杆。
-    if (entry.isVolume) return 30;
+    // 音量键在图标模式下收成 30×30，文字模式下与「音量」短标签同宽；
+    // 两种模式都只在点击时才弹出竖向滑杆，没有常驻宽滑杆。
+    if (entry.isVolume) {
+      return iconMode ? 30 : _faceWidth(context, entry.label, active: false);
+    }
     return _faceWidth(context, entry.label, active: entry.active);
   }
 
@@ -789,22 +825,25 @@ class _RateButtonState extends State<_RateButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: OverlayPortal.overlayChildLayoutBuilder(
-        controller: _portal,
-        overlayChildBuilder: _buildPopup,
-        child: ClickGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
-          child: _BarButtonFace(
-            label: widget.label,
-            icon: widget.icon,
-            active: widget.active || _portal.isShowing,
-            iconMode: widget.iconMode,
-            hover: _hover || _portal.isShowing,
+    return _barTooltip(
+      widget.label,
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: OverlayPortal.overlayChildLayoutBuilder(
+          controller: _portal,
+          overlayChildBuilder: _buildPopup,
+          child: ClickGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggle,
+            child: _BarButtonFace(
+              label: widget.label,
+              icon: widget.icon,
+              active: widget.active || _portal.isShowing,
+              iconMode: widget.iconMode,
+              hover: _hover || _portal.isShowing,
+            ),
           ),
         ),
       ),
@@ -823,7 +862,7 @@ class _RateButtonState extends State<_RateButton> {
 }
 
 /// 竖向倍速列表：深色圆角窄条，按参考图从上到下排 2.0x → 0.5x，当前档位
-/// 用蓝色标出。
+/// 用主题主色标出。
 class _RatePopup extends StatelessWidget {
   const _RatePopup({required this.rate, required this.onPick});
 
@@ -862,7 +901,7 @@ class _RatePopup extends StatelessWidget {
                           formatRateOption(kPlaybackRateStops[i]),
                           maxLines: 1,
                           style: TextStyle(
-                            color: i == selected ? _popupAccent : _rateTextColor,
+                            color: i == selected ? LcbColors.primary : _rateTextColor,
                             fontSize: 14,
                             fontWeight:
                                 i == selected ? FontWeight.w600 : FontWeight.w500,
@@ -882,7 +921,7 @@ class _RatePopup extends StatelessWidget {
 }
 
 /// 「更多」菜单里的倍速行：把六档固定倍速并排摆出来，点一下立即生效、
-/// 菜单保持打开可继续挑；与底栏竖向倍速浮层同一套档位和选中色。
+/// 菜单保持打开可继续挑；与底栏竖向倍速浮层同一套档位，选中色跟主题主色。
 class _MoreRateItem extends PopupMenuItem<void> {
   const _MoreRateItem({required this.rate, required this.onChanged})
     : super(child: const SizedBox.shrink());
@@ -943,7 +982,7 @@ class _MoreRateItemState extends PopupMenuItemState<void, _MoreRateItem> {
                               ? FontWeight.w600
                               : FontWeight.w400,
                           color: i == selected
-                              ? _popupAccent
+                              ? LcbColors.primary
                               : const Color(0xDEFFFFFF),
                         ),
                       ),
@@ -1056,17 +1095,28 @@ double _timeSlotWidth(
   return width.ceilToDouble() + 1;
 }
 
+/// 左侧播放控制键（上一集 / 快退 10 秒 / 播放暂停 / 快进 10 秒 / 下一集）。
+/// 与右侧功能键一样跟随「播放页按钮样式」：图标模式是圆形图标键，文字模式
+/// 共用 [_BarButtonFace] 显示短标签，不再留下孤零零的一排图标。
 class _RoundButton extends StatefulWidget {
   const _RoundButton({
     super.key,
     required this.icon,
+    required this.label,
+    required this.tooltip,
     this.onTap,
     this.compact = false,
+    this.iconMode = true,
   });
 
   final IconData icon;
+  final String label;
+
+  /// 鼠标悬停时的文字提示（图标模式下按钮本身没有文字）。
+  final String tooltip;
   final VoidCallback? onTap;
   final bool compact;
+  final bool iconMode;
 
   @override
   State<_RoundButton> createState() => _RoundButtonState();
@@ -1077,29 +1127,43 @@ class _RoundButtonState extends State<_RoundButton> {
 
   @override
   Widget build(BuildContext context) {
-    return _barBounds(
-      MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: ClickGestureDetector(
-          onTap: widget.onTap,
-          child: Container(
-            width: widget.compact ? 28 : 32,
-            height: widget.compact ? 28 : 32,
-            decoration: BoxDecoration(
-              color: _hover ? const Color(0x33FFFFFF) : Colors.transparent,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              widget.icon,
-              size: widget.compact ? 18 : 20,
-              color: Colors.white,
-            ),
+    return _barTooltip(
+      widget.tooltip,
+      _barBounds(
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: ClickGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: widget.iconMode
+                ? Container(
+                    width: widget.compact ? 28 : 32,
+                    height: widget.compact ? 28 : 32,
+                    decoration: BoxDecoration(
+                      color: _hover
+                          ? const Color(0x33FFFFFF)
+                          : Colors.transparent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: widget.compact ? 18 : 20,
+                      color: Colors.white,
+                    ),
+                  )
+                : _BarButtonFace(
+                    label: widget.label,
+                    icon: widget.icon,
+                    active: false,
+                    iconMode: false,
+                    hover: _hover,
+                  ),
           ),
         ),
+        const Color(0xFF40C4FF),
       ),
-      const Color(0xFF40C4FF),
     );
   }
 }
@@ -1175,19 +1239,22 @@ class _BarButtonState extends State<_BarButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: ClickGestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: _BarButtonFace(
-          label: widget.label,
-          icon: widget.icon,
-          active: widget.active,
-          iconMode: widget.iconMode,
-          hover: _hover,
+    return _barTooltip(
+      widget.label,
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: ClickGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: _BarButtonFace(
+            label: widget.label,
+            icon: widget.icon,
+            active: widget.active,
+            iconMode: widget.iconMode,
+            hover: _hover,
+          ),
         ),
       ),
     );
@@ -1196,14 +1263,13 @@ class _BarButtonState extends State<_BarButton> {
 
 /// 底栏竖向浮层（音量 / 倍速）与所贴按钮之间的间隔。
 const double _popupGap = 6;
-const Color _popupAccent = Color(0xFF00AEEC);
 
 /// 竖向音量浮层的尺寸：窄竖条、圆角；紧贴音量键上方居中弹出。
 const double _volumePopupWidth = 32;
 const double _volumePopupHeight = 100;
 
 /// 竖向倍速浮层的尺寸：六档固定倍速竖排，每档一行；与音量浮层同样圆角、
-/// 同样贴在倍速键正上方居中弹出。文字与选中色也沿用音量浮层那套深色底 + 蓝。
+/// 同样贴在倍速键正上方居中弹出。文字白色，选中档位用主题主色。
 const double _ratePopupWidth = 56;
 const double _rateItemHeight = 36;
 const Color _popupBackground = Color(0xFF121212);
@@ -1246,19 +1312,22 @@ Widget _anchoredPopup({
   );
 }
 
-/// 底栏音量键：占位与其他功能键同为 30×30 的图标键；点击在键正上方弹出竖向
-/// 音量浮层（顶部实时数值 + 竖向滑杆），点外部或再点一次图标收起。
+/// 底栏音量键：与其他功能键共用外观（图标模式 30×30 图标键，文字模式「音量」
+/// 短标签）；点击在键正上方弹出竖向音量浮层（顶部实时数值 + 竖向滑杆），
+/// 点外部或再点一次收起。
 class _VolumeButton extends StatefulWidget {
   const _VolumeButton({
     super.key,
     required this.icon,
     required this.volume,
     required this.onChanged,
+    this.iconMode = true,
   });
 
   final IconData icon;
   final double volume;
   final ValueChanged<double>? onChanged;
+  final bool iconMode;
 
   @override
   State<_VolumeButton> createState() => _VolumeButtonState();
@@ -1285,22 +1354,25 @@ class _VolumeButtonState extends State<_VolumeButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: OverlayPortal.overlayChildLayoutBuilder(
-        controller: _portal,
-        overlayChildBuilder: _buildPopup,
-        child: ClickGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggle,
-          child: _BarButtonFace(
-            label: '音量',
-            icon: widget.icon,
-            active: false,
-            iconMode: true,
-            hover: _hover || _portal.isShowing,
+    return _barTooltip(
+      '音量',
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: OverlayPortal.overlayChildLayoutBuilder(
+          controller: _portal,
+          overlayChildBuilder: _buildPopup,
+          child: ClickGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _toggle,
+            child: _BarButtonFace(
+              label: '音量',
+              icon: widget.icon,
+              active: false,
+              iconMode: widget.iconMode,
+              hover: _hover || _portal.isShowing,
+            ),
           ),
         ),
       ),
@@ -1378,9 +1450,9 @@ class _VolumePopupState extends State<_VolumePopup> {
                   trackHeight: 2,
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
                   overlayShape: SliderComponentShape.noOverlay,
-                  activeTrackColor: _popupAccent,
+                  activeTrackColor: LcbColors.primary,
                   inactiveTrackColor: const Color(0xFFE7E7E7),
-                  thumbColor: _popupAccent,
+                  thumbColor: LcbColors.primary,
                 ),
                 child: Slider(
                   key: const ValueKey('player-volume-slider'),

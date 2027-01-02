@@ -63,8 +63,8 @@ void main() {
           global: global,
           own: SkipOverride.none,
           effective: global,
-          enabled: true,
           onPicked: (_) {},
+          onClose: () {},
         ),
       ),
     );
