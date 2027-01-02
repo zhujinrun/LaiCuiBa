@@ -137,28 +137,10 @@ class _SubtitlePanelState extends State<SubtitlePanel> {
     );
   }
 
-  Widget _tabBar() => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 0, 14, 0),
-    child: Container(
-      height: 40,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: const Color(0x13FFFFFF),
-        borderRadius: BorderRadius.circular(LcbRadius.control),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < _tabs.length; i++)
-            Expanded(
-              child: _TabChip(
-                label: _tabs[i],
-                selected: _tab == i,
-                onTap: () => setState(() => _tab = i),
-              ),
-            ),
-        ],
-      ),
-    ),
+  Widget _tabBar() => PlayerDrawerTabs(
+    labels: _tabs,
+    selected: _tab,
+    onChanged: (index) => setState(() => _tab = index),
   );
 
   Widget _secondaryTab() {
@@ -1404,36 +1386,3 @@ class _SubtitleActionCard extends StatelessWidget {
   );
 }
 
-class _TabChip extends StatelessWidget {
-  const _TabChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ClickGestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: onTap,
-    child: Container(
-      alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        color: selected ? const Color(0x3AFFFFFF) : Colors.transparent,
-        borderRadius: BorderRadius.circular(LcbRadius.sm),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: LcbType.body,
-          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-          color: selected ? Colors.white : LcbColors.quietLabel,
-        ),
-      ),
-    ),
-  );
-}

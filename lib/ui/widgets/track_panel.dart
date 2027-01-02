@@ -54,7 +54,7 @@ class TrackSections extends StatelessWidget {
         if (_hasLines) ...[
           const PanelGroupHeader('线路'),
           for (var i = 0; i < lines.length; i++)
-            PanelRow(
+            PlayerChoiceCard(
               label: lines[i],
               selected: i == lineIndex,
               onTap: () => onLine!(i),
@@ -63,7 +63,7 @@ class TrackSections extends StatelessWidget {
         if (choices.hasVideoChoice) ...[
           const PanelGroupHeader('画质'),
           for (final t in choices.video)
-            PanelRow(
+            PlayerChoiceCard(
               label: t.label,
               detail: t.detail,
               selected: t.id == choices.videoId,
@@ -73,7 +73,7 @@ class TrackSections extends StatelessWidget {
         if (choices.hasAudioChoice) ...[
           const PanelGroupHeader('声音'),
           for (final t in choices.audio)
-            PanelRow(
+            PlayerChoiceCard(
               label: t.label,
               detail: t.detail,
               selected: t.id == choices.audioId,

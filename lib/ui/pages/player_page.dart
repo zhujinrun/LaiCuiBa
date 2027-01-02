@@ -2017,7 +2017,8 @@ class _PlayerPageState extends State<PlayerPage> {
       _panel == _PlayerPanel.subtitle ||
       _panel == _PlayerPanel.danmaku ||
       _panel == _PlayerPanel.danmakuPick ||
-      _panel == _PlayerPanel.comments;
+      _panel == _PlayerPanel.comments ||
+      _panel == _PlayerPanel.episodes;
 
   void _closePanels() {
     if (_panel == null) return;
@@ -3118,14 +3119,16 @@ class _PlayerPageState extends State<PlayerPage> {
             ),
           if (_panel == _PlayerPanel.episodes)
             Positioned(
-              right: 20,
-              bottom: 132 + bottomInset,
+              top: 0,
+              right: 0,
+              bottom: 0,
               child: EpisodePanel(
                 episodes: widget.episodes,
                 currentIndex: widget.episodeIndex ?? -1,
                 onPick: _pickEpisode,
                 settings: StoreScope.of(context).settings,
                 initialTracksExpanded: _expandTracksOnOpen,
+                onClose: () => setState(() => _panel = null),
                 // 线路 / 画质 / 声音和剧集放在同一个抽屉里：它们都属于
                 // 「这一集从哪儿播」。没有可切的内容时不摆这一块。
                 tracks: _tracksAvailable

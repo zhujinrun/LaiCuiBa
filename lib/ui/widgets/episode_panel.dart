@@ -3,15 +3,14 @@ import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/ai/title_clean_display.dart';
-import 'glass_surface.dart';
-import 'remote_focusable.dart';
+import 'player_panel_chrome.dart';
 
-/// 播放页右下角的选集抽屉。原版是逐行列表，顶栏带排序与搜索；
+/// 播放页右侧通栏选集抽屉，沿用字幕抽屉的 [PlayerDrawerShell] 与页签条；
+/// 「剧集」与「线路」拆成两个页签，各自的列表、排序与搜索内容保持不变。
 /// 开启了「集名净化」时显示整理后的文案，点选仍用原始 index（不影响播放）。
 ///
-/// 线路 / 画质 / 声音（[tracks]）和剧集放在同一个抽屉里：它们都属于
-/// 「这一集从哪儿播」。顶栏的「切换线路」按钮（和排序按钮同款）点一下才
-/// 展开在剧集列表上方，平时不占位置；搜索剧集时暂时收起。
+/// 线路 / 画质 / 声音（[tracks]）单独放在「线路」页签；没有剧集时（例如播放
+/// 失败后切线路）直接展示线路，不再多一层页签。
 class EpisodePanel extends StatefulWidget {
   const EpisodePanel({
     super.key,
@@ -22,6 +21,7 @@ class EpisodePanel extends StatefulWidget {
     this.settings,
     this.tracks,
     this.initialTracksExpanded = false,
+    this.onClose,
   });
 
   final List<String> episodes;
@@ -30,11 +30,14 @@ class EpisodePanel extends StatefulWidget {
   final String title;
   final AppSettings? settings;
 
+  /// 抽屉标题栏圆形关闭钮的回调。
+  final VoidCallback? onClose;
+
   /// 可切换的线路 / 画质 / 声音选项；没有可切的内容时传 null。
   final Widget? tracks;
 
-  /// 进来时线路区是否已经展开。切线路后重开的这一页保持展开，用户不用
-  /// 再点一次「切换线路」；普通打开仍是收起的。
+  /// 进来时是否直接落在「线路」页签。切线路后重开的这一页保持在线路页签，
+  /// 用户不用再点一次「线路」；普通打开仍落在「剧集」页签。
   final bool initialTracksExpanded;
 
   @override
@@ -42,15 +45,17 @@ class EpisodePanel extends StatefulWidget {
 }
 
 class _EpisodePanelState extends State<EpisodePanel> {
+  static const _tabs = ['剧集', '线路'];
+
   String _query = '';
   bool _descending = false;
   bool _searching = false;
-  late bool _tracksExpanded;
+  late int _tab;
 
   @override
   void initState() {
     super.initState();
-    _tracksExpanded = widget.initialTracksExpanded;
+    _tab = widget.initialTracksExpanded ? 1 : 0;
   }
 
   String _labelOf(int index) {
@@ -81,15 +86,14 @@ class _EpisodePanelState extends State<EpisodePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final screen = MediaQuery.maybeOf(context)?.size.height ?? 720;
-    final maxHeight = (screen - 220).clamp(200.0, 560.0);
     final visible = _visible();
     final hasTracks = widget.tracks != null;
     final hasEpisodes = widget.episodes.isNotEmpty;
-    // 有剧集时收在顶栏按钮后面，点开才展开；没有剧集（例如播放失败时的
-    // 「切换线路」）整个抽屉就是来选线路的，直接展开，不再多一次点击。
-    final showTracks =
-        hasTracks && !_searching && (!hasEpisodes || _tracksExpanded);
+    // 两条都有时才摆「剧集 / 线路」页签；没有剧集（例如播放失败时的
+    // 「切换线路」）整个抽屉直接展示线路，不再多一次点击。
+    final showTabs = hasTracks && hasEpisodes;
+    final showTracks = hasTracks && (!showTabs || _tab == 1);
+    final showEpisodes = hasEpisodes && (!showTabs || _tab == 0);
     final emptyText = Padding(
       padding: const EdgeInsets.symmetric(vertical: 24),
       child: Center(
@@ -102,75 +106,72 @@ class _EpisodePanelState extends State<EpisodePanel> {
         ),
       ),
     );
-    return LcbGlassSurface(
-      color: const Color(0xF21C1C1E),
-      borderRadius: BorderRadius.circular(LcbRadius.card),
-      child: Container(
-        width: 372,
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0x1FFFFFFF)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x66000000),
-              blurRadius: 24,
-              offset: Offset(0, 8),
+    return PlayerDrawerShell(
+      title: hasEpisodes ? widget.title : '切换线路',
+      onClose: widget.onClose ?? () {},
+      closeKey: const ValueKey('episode-panel-close'),
+      // 与字幕抽屉一致：近黑底色、宽边距标题行、20px 关闭钮；
+      // 液态玻璃仍跟随设置开关，保留原有行为。
+      surfaceColor: const Color(0xF6121213),
+      headerPadding: EdgeInsets.fromLTRB(
+        22,
+        21 + (MediaQuery.maybeOf(context)?.padding.top ?? 0),
+        18,
+        11,
+      ),
+      closeIconSize: 20,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showTabs) ...[
+            PlayerDrawerTabs(
+              labels: _tabs,
+              selected: _tab,
+              onChanged: (index) => setState(() {
+                _tab = index;
+                if (index == 1) {
+                  _searching = false;
+                  _query = '';
+                }
+              }),
             ),
+            const SizedBox(height: 8),
           ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+          if (showEpisodes) ...[
             Padding(
-              padding: EdgeInsets.fromLTRB(14, 10, hasEpisodes ? 8 : 14, 6),
+              padding: const EdgeInsets.fromLTRB(14, 0, 8, 6),
               child: Row(
                 children: [
                   Text(
-                    hasEpisodes || !hasTracks ? widget.title : '切换线路',
+                    '共 ${widget.episodes.length} 集',
                     style: const TextStyle(
-                      fontSize: LcbType.bodyLarge,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                      fontSize: LcbType.label,
+                      color: Color(0x8CFFFFFF),
                     ),
                   ),
-                  if (hasEpisodes) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '共 ${widget.episodes.length} 集',
-                      style: const TextStyle(
-                        fontSize: LcbType.label,
-                        color: Color(0x8CFFFFFF),
-                      ),
+                  const Spacer(),
+                  IconButton(
+                    key: const ValueKey('episode-sort-toggle'),
+                    onPressed: () =>
+                        setState(() => _descending = !_descending),
+                    icon: const Icon(Icons.swap_vert, size: 16),
+                    color: LcbColors.textSecondary,
+                    splashRadius: 18,
+                    tooltip: _descending ? '倒序（点击改为正序）' : '正序（点击改为倒序）',
+                  ),
+                  IconButton(
+                    onPressed: () => setState(() {
+                      _searching = !_searching;
+                      if (!_searching) _query = '';
+                    }),
+                    icon: Icon(
+                      _searching ? Icons.search_off : Icons.search,
+                      size: 16,
                     ),
-                    const Spacer(),
-                    if (hasTracks && !_searching)
-                      TextButton(
-                        key: const ValueKey('episode-tracks-toggle'),
-                        onPressed: () =>
-                            setState(() => _tracksExpanded = !_tracksExpanded),
-                        child: Text(_tracksExpanded ? '收起线路' : '切换线路'),
-                      ),
-                    TextButton(
-                      onPressed: () =>
-                          setState(() => _descending = !_descending),
-                      child: Text(_descending ? '倒序' : '正序'),
-                    ),
-                    IconButton(
-                      onPressed: () => setState(() {
-                        _searching = !_searching;
-                        if (!_searching) _query = '';
-                      }),
-                      icon: Icon(
-                        _searching ? Icons.search_off : Icons.search,
-                        size: 16,
-                      ),
-                      color: LcbColors.textSecondary,
-                      splashRadius: 18,
-                      tooltip: '搜索剧集',
-                    ),
-                  ],
+                    color: LcbColors.textSecondary,
+                    splashRadius: 18,
+                    tooltip: '搜索剧集',
+                  ),
                 ],
               ),
             ),
@@ -188,113 +189,37 @@ class _EpisodePanelState extends State<EpisodePanel> {
                   ),
                 ),
               ),
-            if (showTracks) ...[
-              ConstrainedBox(
-                // 正常情况下只有线路一组（一两行）；多画质/多音轨这种少见情况
-                // 下别让轨道区把剧集列表挤没，超出部分在块内滚动。
-                constraints: BoxConstraints(
-                  maxHeight: (maxHeight * 0.5).clamp(120.0, 260.0),
-                ),
-                child: SingleChildScrollView(child: widget.tracks),
-              ),
-              if (hasEpisodes)
-                Container(
-                  height: 1,
-                  margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                  color: const Color(0x1FFFFFFF),
-                ),
-            ],
-            if (hasEpisodes || !hasTracks)
-              Flexible(
-                child: visible.isEmpty
-                    ? emptyText
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        itemCount: visible.length,
-                        itemBuilder: (_, position) {
-                          final index = visible[position];
-                          return _EpisodeRow(
-                            key: ValueKey('episode-chip-$index'),
-                            label: _labelOf(index),
-                            current: index == widget.currentIndex,
-                            onTap: index == widget.currentIndex
-                                ? null
-                                : () => widget.onPick(index),
-                          );
-                        },
-                      ),
-              ),
+            Expanded(
+              child: visible.isEmpty
+                  ? emptyText
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      itemCount: visible.length,
+                      itemBuilder: (_, position) {
+                        final index = visible[position];
+                        return PlayerChoiceCard(
+                          key: ValueKey('episode-chip-$index'),
+                          label: _labelOf(index),
+                          selected: index == widget.currentIndex,
+                          onTap: index == widget.currentIndex
+                              ? null
+                              : () => widget.onPick(index),
+                        );
+                      },
+                    ),
+            ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EpisodeRow extends StatefulWidget {
-  const _EpisodeRow({
-    super.key,
-    required this.label,
-    required this.current,
-    this.onTap,
-  });
-
-  final String label;
-  final bool current;
-  final VoidCallback? onTap;
-
-  @override
-  State<_EpisodeRow> createState() => _EpisodeRowState();
-}
-
-class _EpisodeRowState extends State<_EpisodeRow> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = widget.current
-        ? const Color(0x33C8B6FF)
-        : _hover
-        ? const Color(0x2EFFFFFF)
-        : const Color(0x14FFFFFF);
-    return MouseRegion(
-      cursor: widget.current ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: ClickGestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          height: 38,
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(LcbRadius.sm),
-            border: widget.current
-                ? Border.all(color: const Color(0xFFC8B6FF))
-                : null,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: LcbType.body,
-                    fontWeight: widget.current ? FontWeight.w600 : FontWeight.w400,
-                    color: Colors.white,
-                  ),
-                ),
+          if (showTracks)
+            Expanded(
+              child: SingleChildScrollView(
+                // 与剧集列表同样的左右 12 边距，线路卡片不与抽屉贴边。
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: widget.tracks,
               ),
-              if (widget.current)
-                const Icon(Icons.check, size: 15, color: Color(0xFFC8B6FF)),
-            ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
   }
 }
+

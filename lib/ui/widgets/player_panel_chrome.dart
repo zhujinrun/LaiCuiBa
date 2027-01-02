@@ -192,6 +192,79 @@ class PlayerDrawerShell extends StatelessWidget {
   }
 }
 
+/// 通栏抽屉顶部的分段页签条（字幕抽屉 / 选集抽屉共用）。
+class PlayerDrawerTabs extends StatelessWidget {
+  const PlayerDrawerTabs({
+    super.key,
+    required this.labels,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<String> labels;
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+    child: Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0x13FFFFFF),
+        borderRadius: BorderRadius.circular(LcbRadius.control),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: _PlayerDrawerTabChip(
+                label: labels[i],
+                selected: selected == i,
+                onTap: () => onChanged(i),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PlayerDrawerTabChip extends StatelessWidget {
+  const _PlayerDrawerTabChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ClickGestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: Container(
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        color: selected ? const Color(0x3AFFFFFF) : Colors.transparent,
+        borderRadius: BorderRadius.circular(LcbRadius.sm),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: LcbType.body,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          color: selected ? Colors.white : LcbColors.quietLabel,
+        ),
+      ),
+    ),
+  );
+}
+
 /// 深色浮层里 InkWell 的悬浮/按压底色。不能继承全局 `hoverColor`：浅色主题
 /// 下它接近白色，整块泛白会把白色/浅灰文字盖得看不见。
 final WidgetStateProperty<Color?> playerPanelInkOverlay =
@@ -379,6 +452,96 @@ class _PanelRowState extends State<PanelRow> {
               if (widget.selected) ...[
                 const SizedBox(width: 6),
                 Icon(Icons.check, size: 15, color: LcbColors.primary),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 抽屉里的圆角选项卡片（剧集 / 线路 / 画质 / 声音共用）。
+///
+/// 高 38、圆角 [LcbRadius.sm]，选中时主题紫底与右侧勾；未选时深灰底，
+/// 鼠标悬停略亮。与剧集行同款，避免线路页签显得过素。
+class PlayerChoiceCard extends StatefulWidget {
+  const PlayerChoiceCard({
+    super.key,
+    required this.label,
+    required this.selected,
+    this.detail,
+    this.onTap,
+  });
+
+  final String label;
+  final String? detail;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  State<PlayerChoiceCard> createState() => _PlayerChoiceCardState();
+}
+
+class _PlayerChoiceCardState extends State<PlayerChoiceCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.selected
+        ? const Color(0x33C8B6FF)
+        : _hover
+        ? const Color(0x2EFFFFFF)
+        : const Color(0x14FFFFFF);
+    return MouseRegion(
+      cursor:
+          widget.selected ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: ClickGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 38,
+          margin: const EdgeInsets.only(bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(LcbRadius.sm),
+            border: widget.selected
+                ? Border.all(color: const Color(0xFFC8B6FF))
+                : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: LcbType.body,
+                    fontWeight:
+                        widget.selected ? FontWeight.w600 : FontWeight.w400,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              if (widget.detail != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  widget.detail!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: LcbType.labelSmall,
+                    color: Color(0xFFB8B8BE),
+                  ),
+                ),
+              ],
+              if (widget.selected) ...[
+                const SizedBox(width: 6),
+                const Icon(Icons.check, size: 15, color: Color(0xFFC8B6FF)),
               ],
             ],
           ),
