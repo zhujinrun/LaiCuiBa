@@ -300,6 +300,8 @@ void main() {
     expect(find.text('服务商'), findsOneWidget);
     expect(find.text('OpenAI'), findsOneWidget);
     expect(find.text('集名与标题净化'), findsOneWidget);
+    // 是否用 AI 由大模型是否配置决定，界面不再有单独的「AI 集名」开关。
+    expect(find.text('AI 集名'), findsNothing);
     expect(find.text('详情页集名净化'), findsOneWidget);
     expect(find.text('集名乱序自动整理'), findsOneWidget);
     expect(find.text('显示方式'), findsOneWidget);
@@ -320,7 +322,7 @@ void main() {
     expect(find.text('保存并测试'), findsOneWidget);
 
     // 逐字说明，确认不是旧的单行占位。
-    expect(find.textContaining('网盘资源常常把剧名乱来乱序审核'), findsOneWidget);
+    expect(find.textContaining('网盘资源常把剧名写乱来躲审核'), findsOneWidget);
     expect(find.textContaining('代码没变不会重复检测'), findsOneWidget);
     expect(find.textContaining('费用按服务商的计价'), findsOneWidget);
   });

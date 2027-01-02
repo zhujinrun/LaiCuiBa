@@ -402,6 +402,19 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final sub in _indexedSubs) {
       collect(_subRows(sub, store), sub, '');
     }
+    // AI 大模型子页是整块 widget（用的是自己的卡片行，不是 _Row），
+    // collect() 索引不到它里面的「集名与标题净化」分组；手工补一条，
+    // 保证搜「集名」能定位到 AI 大模型页。fromRoot 使点击后
+    // 打开子页顶部即可，不做必然落空的行内滚动定位。
+    result.add(
+      const SettingsSearchEntry(
+        title: '集名与标题净化',
+        subtitle: '详情页集名、搜索结果标题净化',
+        path: '设置 › AI 大模型 › 集名与标题净化',
+        subPage: 'AI 大模型',
+        fromRoot: true,
+      ),
+    );
     // De-duplicate by title+sub: a few rows are intentionally reachable from
     // two places (e.g. 弹幕源) and should not produce two identical results.
     final seen = <String>{};
@@ -913,8 +926,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return _navBarRows(store);
       case '搜索与输入':
         return _searchInputRows(store);
-      case '集名与标题净化':
-        return _titleCleanRows(store);
+      // 「集名与标题净化」独立子页已拆除：能力全部并入 AI 大模型子页的同名
+      // 分组（同一份 titleClean* 设置字段），对齐原版 IA——原版没有播放侧入口。
       case '播放':
         return _playbackRows(store);
       case '内核设置':
@@ -2640,79 +2653,6 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   ];
 
-  /// 集名与标题净化（对齐 1.1.9「集名与标题净化」子页）。
-  /// 只改显示，不影响播放和续播；没配置大模型时用本地规则，AI 出错也退回本地规则。
-  List<Widget> _titleCleanRows(AppStore store) {
-    final s = store.settings;
-    return [
-      const _Note(
-        '网盘资源常把剧名写乱来躲审核（生活%大 炸1季12）。'
-        '配置了大模型用 AI 整理；没配置时按本地规则整理（去掉插进去的符号、'
-        '清晰度编码标签，认出季集号），AI 出错时也退回本地规则。'
-        '只改显示，不影响播放和续播。',
-        topGap: 0,
-      ),
-      const _GroupLabel('开关'),
-      _Group(
-        rows: [
-          _Row(
-            icon: CupertinoIcons.wand_stars,
-            color: LcbColors.sysIndigo,
-            title: '集名乱时自动整理',
-            subtitle: '开启后按下面的作用面净化显示',
-            toggle: true,
-            toggleValue: s.titleCleanEnabled,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanEnabled: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.list_bullet,
-            color: LcbColors.sysBlue,
-            title: '详情页集名净化',
-            subtitle: '选集列表显示整理后的集名',
-            toggle: true,
-            toggleValue: s.titleCleanDetail,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanDetail: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.search,
-            color: LcbColors.sysGreen,
-            title: '搜索结果标题净化',
-            subtitle: '搜索列表显示整理后的标题',
-            toggle: true,
-            toggleValue: s.titleCleanSearch,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanSearch: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.number,
-            color: LcbColors.sysTeal,
-            title: '只要集数（第12集）',
-            subtitle: '不显示片名与季号，只留集数',
-            toggle: true,
-            toggleValue: s.titleCleanOnlyNumber,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanOnlyNumber: v)),
-          ),
-          _Row(
-            icon: CupertinoIcons.sparkles,
-            color: LcbColors.sysPurple,
-            title: '使用 AI 整理',
-            subtitle: s.aiApiKey.trim().isEmpty
-                ? '没有配置大模型，当前按本地规则整理'
-                : '把集名与标题发给已配置的大模型整理，费用按服务商计价',
-            toggle: true,
-            toggleValue: s.titleCleanUseAi,
-            onToggle: (v) =>
-                store.updateSettings(s.copyWith(titleCleanUseAi: v)),
-          ),
-        ],
-      ),
-      const _Note('集名里没有集号时按列表顺序对应；整理过的集名、搜索结果标题会在下次打开时重新整理。'),
-    ];
-  }
-
   /// 1.1.9「搜索与输入」三个设置项，顺序、文案、右侧值与弹框形态逐行对齐
   /// 原版：平台列表布局 / 聚合搜索各一个单选弹框，遥控器键盘三选一，但应用内
   /// 自绘键盘本版未接入，选非关闭项给诚实说明不造假开关。
@@ -3359,14 +3299,8 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         // 「本剧单独设置」不展示具体剧目，已从设置页隐藏；本剧覆盖在播放页
         // 的「本剧片头片尾」面板里查看和修改，设置页这组只是全局默认值。
-        _Row(
-          icon: CupertinoIcons.textformat,
-          color: LcbColors.sysTeal,
-          title: '集名与标题净化',
-          subtitle: '详情页集名、搜索结果标题，本机规则或 AI 整理',
-          value: store.settings.titleCleanEnabled ? '已开启' : '未开启',
-          onTap: () => _open('集名与标题净化'),
-        ),
+        // 「集名与标题净化」入口已撤：能力并入 AI 大模型子页同名分组
+        // （配置了大模型就自动用 AI，未配置走本地规则），原版播放侧没有这个入口。
         // 「字幕」子页（默认字幕/字号/AI 翻译/字幕网站/次字幕/两条记忆清除）
         // 已按原版 IA 拆走：优先字幕与 AI 翻译配置本就有各自的入口（播放页
         // 「优先字幕」行、AI 大模型子页），字号/次字幕只在播放器面板调，

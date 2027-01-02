@@ -387,6 +387,11 @@ class _DetailPageState extends State<DetailPage> {
     if (_descending) ordered.sort((a, b) => b.compareTo(a));
     final pageIndices = ordered.skip(start).take(_rangeSize).toList();
     final cleanSettings = StoreScope.of(context).settings;
+    // 自动整理开着时默认显示整理后（_originalNames=false）；总开关或详情页
+    // 净化关着时默认显示原集名，点 ⊕ 才手动切到「整理后」，此时只用本地规则。
+    final autoClean = TitleCleanDisplay.episodeEnabled(cleanSettings);
+    final namesOriginal = autoClean ? _originalNames : !_originalNames;
+    final manualClean = !autoClean && !namesOriginal;
     // 选集区分电影/剧集/直播三类：电影版本名要显示原文且按内容宽度排版，
     // 剧集集号短标签适合等宽一排，直播线路名同剧集等宽。播放页选集面板
     // 本来就显示真实版本名，详情页必须和它一致。
@@ -407,7 +412,7 @@ class _DetailPageState extends State<DetailPage> {
                   episodes[i],
                   index: i,
                   episodeCount: episodes.length,
-                  originalNames: _originalNames,
+                  originalNames: namesOriginal,
                   aiItems: _aiEpisodes,
                 ),
           tooltip: versionList
@@ -417,9 +422,10 @@ class _DetailPageState extends State<DetailPage> {
                   episodes[i],
                   index: i,
                   episodeCount: episodes.length,
-                  originalNames: _originalNames,
+                  originalNames: namesOriginal,
                   title: item.title,
                   aiItems: _aiEpisodes,
+                  manual: manualClean,
                 ),
         ),
     ];
@@ -511,7 +517,7 @@ class _DetailPageState extends State<DetailPage> {
                       selectedLine: _line,
                       onSelectLine: _onSelectLine,
                       onPlatform: () => showPlatformDialog(context, item.title),
-                      originalNames: _originalNames,
+                      originalNames: namesOriginal,
                       onOriginalNames: () =>
                           setState(() => _originalNames = !_originalNames),
                       descending: _descending,
@@ -1262,7 +1268,8 @@ class _EpisodeHeader extends StatelessWidget {
                   label: originalNames ? '整理后' : '原集名',
                   icon: CupertinoIcons.sparkles,
                   iconOnly: true,
-                  active: originalNames,
+                  // 窄屏只留图标：整理后态高亮主题色，原集名态保持灰色。
+                  active: !originalNames,
                   onTap: onOriginalNames,
                 ),
                 const SizedBox(width: 8),

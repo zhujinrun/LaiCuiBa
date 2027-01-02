@@ -26,6 +26,13 @@ class TitleCleanDisplay {
   static bool episodeEnabled(AppSettings s) =>
       s.titleCleanEnabled && s.titleCleanDetail;
 
+  /// 已填好大模型接口地址与 API Key。
+  ///
+  /// 是否走 AI 不由单独开关决定：配置了就自动用 AI 整理，没配置就走本地规则；
+  /// AI 出错时也退回本地。旧的 `titleCleanUseAi` 字段只保留持久化兼容，不再读取。
+  static bool aiConfigured(AppSettings s) =>
+      s.aiBaseUrl.trim().isNotEmpty && s.aiApiKey.trim().isNotEmpty;
+
   static bool searchEnabled(AppSettings s) =>
       s.titleCleanEnabled && s.titleCleanSearch;
 
@@ -34,14 +41,16 @@ class TitleCleanDisplay {
   /// 该片是否已有 AI 整理结果。
   static List<String>? cachedEpisodes(String seed) => _episodeCache[_cacheKey(seed)];
 
-  /// 详情页异步预整理。返回是否发生了内容变化（供调用方决定是否 setState）。
+  /// 详情页异步预整理（仅自动整理）。返回是否发生了内容变化（供调用方决定是否 setState）。
+  ///
+  /// 出不出 AI 只看总开关 + 详情页作用面 + 是否配置了大模型；手动点 ⊕
+  /// 切到「整理后」只用本地规则，不在这里请求。
   static Future<bool> primeEpisodes({
     required String seed,
     required List<String> raw,
     required AppSettings s,
   }) async {
-    if (!episodeEnabled(s) || !s.titleCleanUseAi || raw.isEmpty) return false;
-    if (s.aiApiKey.trim().isEmpty || s.aiBaseUrl.trim().isEmpty) return false;
+    if (!episodeEnabled(s) || !aiConfigured(s) || raw.isEmpty) return false;
     final config = AiTitleConfig(
       baseUrl: s.aiBaseUrl,
       model: s.aiModel,
@@ -82,14 +91,17 @@ class TitleCleanDisplay {
       episodeCount == 1 ? filmLabel : '';
 
   /// 详情页选集列表的显示文案。
+  /// [manual] 为 true 表示用户手动点 ⊕ 切到「整理后」：即使总开关或
+  /// 「详情页集名净化」关着，也允许整理，但只走本地规则、不采用 AI 结果。
   static String episode(
     AppSettings s,
     String raw, {
     required int index,
     List<String>? aiItems,
+    bool manual = false,
   }) {
-    if (!episodeEnabled(s)) return raw;
-    if (s.titleCleanUseAi && aiItems != null && index < aiItems.length) {
+    if (!manual && !episodeEnabled(s)) return raw;
+    if (!manual && aiItems != null && index < aiItems.length) {
       return aiItems[index];
     }
     return TitleCleaner.cleanEpisode(
@@ -164,12 +176,19 @@ class TitleCleanDisplay {
     required bool originalNames,
     required String title,
     List<String>? aiItems,
+    bool manual = false,
   }) {
     if (episodeCount == 1) {
       return originalNames ? raw : filmLabel;
     }
     if (originalNames) return raw;
-    return episode(s, raw, index: index, aiItems: aiItems);
+    return episode(
+      s,
+      raw,
+      index: index,
+      aiItems: aiItems,
+      manual: manual,
+    );
   }
 
   /// 从源站原名里取出原样的集号 token（S01E01 / 第1集 / E01 等）。

@@ -1,0 +1,176 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lai_cui_ba/models/models.dart';
+import 'package:lai_cui_ba/services/ai/title_clean_display.dart';
+
+/// 集名与标题净化：是否用 AI 只看大模型配置（旧 `titleCleanUseAi` 不再读取）；
+/// 自动整理受总开关与作用面控制；关闭后手动点 ⊕ 切「整理后」只用本地规则。
+void main() {
+  const raw = '生活%大 炸1季12';
+  const local = '生活大炸 S01E12';
+  const aiItems = ['AI 整理 S01E12'];
+
+  AppSettings settings({
+    bool enabled = true,
+    bool detail = true,
+    bool search = true,
+    String apiKey = '',
+  }) => AppSettings(
+    titleCleanEnabled: enabled,
+    titleCleanDetail: detail,
+    titleCleanSearch: search,
+    aiApiKey: apiKey,
+  );
+
+  group('自动整理', () {
+    test('总开关或详情页净化关闭时原样显示，不整理', () {
+      expect(
+        TitleCleanDisplay.episode(settings(enabled: false), raw, index: 0),
+        raw,
+      );
+      expect(
+        TitleCleanDisplay.episode(settings(detail: false), raw, index: 0),
+        raw,
+      );
+    });
+
+    test('配置了大模型就走 AI 结果，不再看旧的 titleCleanUseAi', () {
+      final s = settings(apiKey: 'sk-demo');
+      expect(s.titleCleanUseAi, isFalse);
+      expect(TitleCleanDisplay.aiConfigured(s), isTrue);
+      expect(
+        TitleCleanDisplay.episode(
+          s,
+          raw,
+          index: 0,
+          aiItems: aiItems,
+        ),
+        aiItems.first,
+      );
+    });
+
+    test('没配置或没 AI 结果时用本地规则', () {
+      expect(TitleCleanDisplay.aiConfigured(settings()), isFalse);
+      expect(
+        TitleCleanDisplay.episode(settings(), raw, index: 0),
+        local,
+      );
+    });
+
+    test('primeEpisodes 在未配置、总开关关或详情页净化关时不触发', () async {
+      expect(
+        await TitleCleanDisplay.primeEpisodes(
+          seed: 'demo|title',
+          raw: const [raw],
+          s: settings(apiKey: ''),
+        ),
+        isFalse,
+      );
+      expect(
+        await TitleCleanDisplay.primeEpisodes(
+          seed: 'demo|title',
+          raw: const [raw],
+          s: settings(enabled: false, apiKey: 'sk-demo'),
+        ),
+        isFalse,
+      );
+      expect(
+        await TitleCleanDisplay.primeEpisodes(
+          seed: 'demo|title',
+          raw: const [raw],
+          s: settings(detail: false, apiKey: 'sk-demo'),
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('手动切到整理后', () {
+    test('总开关关闭时手动仍按本地规则整理', () {
+      expect(
+        TitleCleanDisplay.episode(
+          settings(enabled: false),
+          raw,
+          index: 0,
+          manual: true,
+        ),
+        local,
+      );
+    });
+
+    test('详情页集名净化关闭时手动也能本地整理', () {
+      expect(
+        TitleCleanDisplay.episode(
+          settings(detail: false),
+          raw,
+          index: 0,
+          manual: true,
+        ),
+        local,
+      );
+    });
+
+    test('手动整理只用本地规则，不采用 AI 结果', () {
+      final s = settings(apiKey: 'sk-demo');
+      expect(
+        TitleCleanDisplay.episode(
+          s,
+          raw,
+          index: 0,
+          aiItems: aiItems,
+          manual: true,
+        ),
+        local,
+      );
+    });
+
+    test('episodeForGrid 把手动标记透传下去', () {
+      final s = settings(enabled: false);
+      expect(
+        TitleCleanDisplay.episodeForGrid(
+          s,
+          raw,
+          index: 0,
+          episodeCount: 2,
+          originalNames: false,
+          title: 'demo',
+          manual: true,
+        ),
+        local,
+      );
+      // 原集名态始终返回源串。
+      expect(
+        TitleCleanDisplay.episodeForGrid(
+          s,
+          raw,
+          index: 0,
+          episodeCount: 2,
+          originalNames: true,
+          title: 'demo',
+          manual: false,
+        ),
+        raw,
+      );
+    });
+  });
+
+  group('搜索结果标题', () {
+    test('只受总开关与搜索结果开关控制，走本地规则', () {
+      const title = '某某电影 1080P 蓝光 中字';
+      expect(
+        TitleCleanDisplay.searchTitle(settings(enabled: false), title),
+        title,
+      );
+      expect(
+        TitleCleanDisplay.searchTitle(settings(search: false), title),
+        title,
+      );
+      expect(
+        TitleCleanDisplay.searchTitle(
+          settings(apiKey: 'sk-demo', enabled: true),
+          title,
+        ),
+        '某某电影',
+      );
+    });
+  });
+}
